@@ -101,6 +101,16 @@ function HamburgerButton:draw(cr)
     local w, h = self:getWidth(), self:getHeight()
     local T = self.theme
 
+    -- Fondo base identico a la TabsBar (T.bg_rgb) para que el
+    -- hamburger forme parte del mismo bloque visual que la barra
+    -- de pestanas. Sin esto el icono queda sobre el bg del
+    -- terminal (que puede ser distinto al del theme) y rompe la
+    -- continuidad de la fila superior.
+    local bg = T.bg_rgb or { 0.1, 0.1, 0.1 }
+    cairo.set_rgb(cr, bg[1], bg[2], bg[3])
+    cairo.rectangle(cr, x, y, w, h)
+    cairo.fill(cr)
+
     if self.is_open then
         local r, g, b = G.hex_to_rgba(T.accent or "#8ec07c")
         cairo.set_rgba(cr, r, g, b, 0.30)
