@@ -18,6 +18,35 @@
 local ffi  = require("bindings.cdef.pty")
 local libc = ffi.load("c")
 
+-- Ignorar SIGPIPE.
+--
+-- Escribir a un PTY cuyo slave cerro (shell muerto por exit,
+-- Ctrl+D, kill) manda SIGPIPE. Default action: terminar el
+-- proceso SIN traceback ni log. Sintoma conocido: "se cierra
+-- abruptamente al escribir un comando" cuando el shell acaba
+-- de morir y el usuario escribe mas bytes.
+--
+-- SIGPIPE tambien puede llegar por otros fds, pero el caso del
+-- PTY es el que nos afecta: el unico otro modulo que ignora
+-- SIGPIPE es lib.unix_socket, que laneter no carga.
+--
+-- Idempotente: si otra parte ya la ignoro, no cambia nada.
+-- El cdef va bajo pcall porque lib.unix_socket (si algun dia
+-- se carga) declara signal() con su propio typedef; si
+-- colisiona, asumimos que ya esta manejada.
+do
+    local ok_cdef = pcall(ffi.cdef, [[
+        typedef void (*lane_sighandler_t)(int);
+        lane_sighandler_t signal(int signum, lane_sighandler_t handler);
+    ]])
+    if ok_cdef then
+        pcall(function()
+            -- SIG_IGN = (void *)1, SIGPIPE = 13
+            ffi.C.signal(13, ffi.cast("lane_sighandler_t", 1))
+        end)
+    end
+end
+
 local M = {}
 
 -- Marca todos los fds >= min_fd con FD_CLOEXEC, EXCEPTO los que
