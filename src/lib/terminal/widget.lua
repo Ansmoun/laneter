@@ -1076,9 +1076,15 @@ function Terminal:_paste(text)
     if self.term and self.term._bracketed_paste then
         seq = "\27[200~" .. text .. "\27[201~"
     end
-    pty.write(self.pty.fd, seq)
-    log.info("terminal", "paste %d bytes (bracketed=%s)",
-        #text, tostring(self.term and self.term._bracketed_paste))
+    local written, err = pty.write(self.pty.fd, seq)
+    if err then
+        log.warn("terminal", "paste parcial: %d/%d bytes (%s)",
+            written or 0, #seq, err)
+    else
+        log.info("terminal", "paste %d bytes (bracketed=%s)",
+            written or 0,
+            tostring(self.term and self.term._bracketed_paste))
+    end
 end
 
 -- ── Coordenadas de buffer ─────────────────────────────────
