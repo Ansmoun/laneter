@@ -18,6 +18,35 @@
 local ffi  = require("bindings.cdef.pty")
 local libc = ffi.load("c")
 
+-- Ignorar SIGPIPE.
+--
+-- Escribir a un PTY cuyo slave cerro (shell muerto por exit,
+-- Ctrl+D, kill) manda SIGPIPE. Default action: terminar el
+-- proceso SIN traceback ni log. Sintoma conocido: "se cierra
+-- abruptamente al escribir un comando" cuando el shell acaba
+-- de morir y el usuario escribe mas bytes.
+--
+-- SIGPIPE tambien puede llegar por otros fds, pero el caso del
+-- PTY es el que nos afecta: el unico otro modulo que ignora
+-- SIGPIPE es lib.unix_socket, que laneter no carga.
+--
+-- Idempotente: si otra parte ya la ignoro, no cambia nada.
+-- El cdef va bajo pcall porque lib.unix_socket (si algun dia
+-- se carga) declara signal() con su propio typedef; si
+-- colisiona, asumimos que ya esta manejada.
+do
+    local ok_cdef = pcall(ffi.cdef, [[
+        typedef void (*lane_sighandler_t)(int);
+        lane_sighandler_t signal(int signum, lane_sighandler_t handler);
+    ]])
+    if ok_cdef then
+        pcall(function()
+            -- SIG_IGN = (void *)1, SIGPIPE = 13
+            ffi.C.signal(13, ffi.cast("lane_sighandler_t", 1))
+        end)
+    end
+end
+
 local M = {}
 
 -- Marca todos los fds >= min_fd con FD_CLOEXEC, EXCEPTO los que
@@ -160,10 +189,58 @@ function M.read(fd, max_bytes)
     return ffi.string(buf, n)
 end
 
+-- Escribe str al master del PTY. El fd esta en O_NONBLOCK (ver
+-- spawn), asi que write() puede devolver EAGAIN cuando el buffer
+-- del slave esta lleno. Sin este loop, un paste grande trunca
+-- silenciosamente: el primer write cubre 512 o 4096 bytes, el
+-- resto se pierde, y _paste no se entera.
+--
+-- Estrategia:
+--   - escribir en chunks de 512 bytes.
+--   - si write devuelve EAGAIN, poll(POLLOUT) hasta 500ms para dar
+--     tiempo al shell a consumir.
+--   - si write devuelve EINTR, reintentar sin avanzar written.
+--   - cualquier otro errno: devolver (bytes_escritos, err).
+--
+-- Devuelve: (bytes_escritos, nil) si todo salio, o
+--           (bytes_escritos, errmsg) si se cortó a medias.
+local poll_mod = require("lib.poll")
+
 function M.write(fd, str)
-    local n = libc.write(fd, str, #str)
-    if n < 0 then return nil, "write fallo" end
-    return tonumber(n)
+    if not str or #str == 0 then return 0 end
+    local total   = #str
+    local written = 0
+    local pfd = ffi.new("struct pollfd[1]")
+
+    while written < total do
+        -- Chunk de 4096. Es el tamano tipico del buffer del PTY;
+        -- bajar a 512 multiplicaba las syscalls por 8 y cada
+        -- EAGAIN costaba un poll de 500ms. Con 500KB, la suma de
+        -- polls era perceptible como freeze breve.
+        local chunk = total - written
+        if chunk > 4096 then chunk = 4096 end
+        local n = libc.write(fd, str:sub(written + 1, written + chunk), chunk)
+        if n < 0 then
+            local errno = ffi.errno()
+            if errno == 11 or errno == 35 then
+                -- EAGAIN / EWOULDBLOCK: buffer del PTY lleno.
+                pfd[0].fd      = fd
+                pfd[0].events  = poll_mod.POLLOUT
+                pfd[0].revents = 0
+                local rc = ffi.C.poll(pfd, 1, 500)
+                if rc <= 0 then
+                    return written, "EAGAIN timeout"
+                end
+            elseif errno == 4 then
+                -- EINTR: reintentar.
+            else
+                return written, "write errno=" .. errno
+            end
+        else
+            written = written + tonumber(n)
+        end
+    end
+    return written
 end
 
 function M.resize(fd, cols, rows)

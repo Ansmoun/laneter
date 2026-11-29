@@ -8,8 +8,14 @@
 --
 -- Escribir: xclip se queda como daemon sirviendo el contenido
 -- hasta que otro cliente lo pise. Lo lanzamos en background con
--- & para no bloquear el server. -loops 1 hace que se salga
--- despues del primer request (evita zombies si nadie pega).
+-- & para no bloquear el server.
+--
+-- SIN -loops 1. Ese flag hacia que xclip se saliera despues del
+-- primer request al clipboard (TARGETS), y el request siguiente
+-- (el contenido real) fallaba con "target STRING not available".
+-- La optimizacion "evitar zombies" rompia el copy entero. Ahora
+-- xclip queda vivo hasta que otro cliente tome el clipboard, que
+-- es exactamente lo que hacen los terminales normales.
 
 local M = {}
 
@@ -21,7 +27,7 @@ function M.copy_to(selection, text)
     if not text or text == "" then return end
     selection = selection or "clipboard"
     local cmd = string.format(
-        "printf '%%s' %s | xclip -selection %s -loops 1 " ..
+        "printf '%%s' %s | xclip -selection %s " ..
         ">/dev/null 2>&1 &",
         shq(text), selection)
     os.execute(cmd)

@@ -178,9 +178,22 @@ local CONCEAL   = 0x0040
 local STRIKE    = 0x0080
 local FONT_MASK = 0x0F00  -- 4 bits
 
--- Encoder UTF-8 minimo. Codepoints > 0x10FFFF no son validos pero
--- libvterm nunca los produce.
+-- Encoder UTF-8 minimo. Codepoints fuera de rango Unicode
+-- (surrogates, > 0x10FFFF) NO son validos. libvterm normalmente no
+-- los produce pero si la aplicacion envia bytes basura, o si hay
+-- un bug en la traduccion de secuencias, puede llegar cualquier
+-- uint32_t. Sin el clamp, string.char recibe un byte > 255 y tira
+-- "invalid value" que sube hasta el server y mata el proceso.
+local REPLACEMENT = 0xFFFD  -- U+FFFD (replacement character)
+local function sanitize_cp(cp)
+    if cp < 0 then return REPLACEMENT end
+    if cp > 0x10FFFF then return REPLACEMENT end
+    if cp >= 0xD800 and cp <= 0xDFFF then return REPLACEMENT end
+    return cp
+end
+
 local function utf8_encode(cp)
+    cp = sanitize_cp(cp)
     if cp < 0x80 then
         return string.char(cp)
     elseif cp < 0x800 then
@@ -421,8 +434,13 @@ function VTermHandle:cell(row, col)
     -- Concatenar codepoints hasta el terminador 0.
     local parts = {}
     for i = 0, 5 do
-        local cp = cell.chars[i]
-        if cp == 0 then break end
+        -- LuaJIT puede devolver cdata<uint32_t> en vez de number
+        -- segun como este declarado el cdef. tonumber() lo
+        -- normaliza; si es nil o un valor raro, cortamos.
+        local raw = cell.chars[i]
+        local cp = tonumber(raw)
+        if not cp or cp == 0 then break end
+        if cp < 0 then cp = 0 end
         parts[#parts + 1] = utf8_encode(cp)
     end
 
