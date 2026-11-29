@@ -118,6 +118,10 @@ function Tabbed:_add_tab()
         shell = self.opts.shell,
         font  = self.opts.font,
         theme = self.theme,
+        -- El shell de esta tab termino: cerrar la tab. Si era la
+        -- ultima, close_tab cierra la ventana (comportamiento
+        -- estandar de terminal).
+        on_shell_exit = function() self:close_tab(id) end,
     }
 
     -- ScrollBar al lado del terminal. Se auto-oculta cuando

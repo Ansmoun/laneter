@@ -25,6 +25,27 @@
 local ffi = require("bindings.cdef.vterm")
 local lib = ffi.load("libvterm.so.0")
 
+-- CRITICO: apagar el JIT de LuaJIT. Los callbacks de libvterm
+-- (sb_pushline, sb_clear, settermprop, ...) los invoca C en medio
+-- de vterm_input_write / vterm_set_size, y esas llamadas cuelgan
+-- del event loop del server, que si se JIT-compila deja
+-- g->jit_base apuntando a maquina code. En ese estado LuaJIT se
+-- niega a entrar al callback: en lj_ccallback_enter hace
+--     if (tvref(g->jit_base)) -> error "bad callback" -> PANIC -> exit
+-- Es la inestabilidad clasica de laneter: cualquier output grande
+-- o resize que ocurra desde una traza compilada mataba el proceso.
+-- LuaJIT no soporta callbacks FFI invocados desde codigo
+-- compilado; la unica solucion soportada es ejecutar sin JIT. El
+-- coste es asumible: el trabajo pesado (parseo VT, render Cairo,
+-- decode UTF-8) ya es C.
+jit.off()
+
+-- NOTA: a diferencia de lo que se asumia antes, los callbacks FFI
+-- NO pueden ser recolectados por el GC: LuaJIT ancla cada callback
+-- en su tabla miscmap (raiz del colector) mientras el slot exista.
+-- La tabla de abajo sigue valiendo como anclaje explicito y como
+-- punto unico para auditar los callbacks registrados.
+
 local M = {}
 
 -- ── Tabla de handlers para los callbacks C ──
@@ -36,15 +57,10 @@ local M = {}
 local _handlers = {}
 local _next_id = 0
 
--- Footgun de LuaJIT FFI: cuando se asigna un closure Lua a un
--- campo funcion-pointer de un cdata (VTermScreenCallbacks), la
--- cdata guarda el puntero C de la funcion, pero NO mantiene viva
--- la parte Lua del closure. Si el GC lo libera, el puntero queda
--- colgando -> "bad callback" (PANIC) cuando libvterm lo invoca.
---
--- Fix: guardar los closures en esta tabla del modulo para que
--- vivan mientras el modulo este cargado. Es barato y elimina la
--- clase entera de bugs. Se asignan mas abajo, apenas se definen.
+-- Anclaje explicito de los closures que se asignan como callbacks
+-- C. LuaJIT ya los mantiene vivos en su tabla interna (miscmap),
+-- pero dejarlos aqui documentados hace imposible que una
+-- refactorizacion futura los cree en un scope efimero.
 local _cb_keepalive = {}
 
 -- Extrae el texto UTF-8 de un array de VTermScreenCell. Tambien
@@ -115,7 +131,6 @@ _cb_keepalive.pushline = function(cols, cells, user)
 end
 
 _cb_keepalive.popline = function(cols, cells, user)
-    -- No soportamos pop todavia.
     return 0
 end
 
@@ -373,21 +388,10 @@ function VTermHandle:feed(bytes)
         end)
         io.stderr:write(string.format("[feed %d] %s\n", t, esc))
     end
-    -- CRITICO: vterm_input_write puede disparar decenas de miles
-    -- de callbacks FFI (sb_pushline por cada linea que sale del
-    -- viewport). Si el GC de LuaJIT corre en medio del trampolin
-    -- FFI, lo invalida y el proceso muere con "bad callback".
-    --
-    -- Con buffers grandes (por ejemplo `seq 1 500000`, ~3 MB),
-    -- el GC corre seguido porque cells_to_utf8 y text:gsub
-    -- allocan strings temporales por linea. Deshabilitar el GC
-    -- durante el write elimina la clase entera de crash. Se
-    -- reactiva al volver: el GC no acumula basura mas alla de lo
-    -- que generen los propios callbacks, y el buffer se drena
-    -- rapido.
-    collectgarbage("stop")
+    -- vterm_input_write puede disparar miles de callbacks FFI
+    -- (sb_pushline por cada linea que sale del viewport). Eso es
+    -- seguro mientras el JIT este apagado (ver el jit.off arriba).
     lib.vterm_input_write(self.vt, bytes, #bytes)
-    collectgarbage("restart")
     lib.vterm_screen_flush_damage(self.screen)
 end
 
