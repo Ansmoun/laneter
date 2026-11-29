@@ -1,31 +1,49 @@
 # Laneter
 
-Cliente de terminal para LANE, construido sobre LaneTK.
+Emulador de terminal para el entorno [Lane](https://github.com/Ansmoun/Lane),
+construido sobre [LaneTK](https://github.com/Ansmoun/LaneTK).
 
-- PTY: forkpty (libutil/libc).
-- Parser VT: libvterm 0.3.3.
+- PTY: `forkpty` (libutil/libc).
+- Parser VT: libvterm 0.3.x.
 - Rendering: cairo + pango.
 - Integración: Server/Window de LaneTK (poll loop).
 
+El binding FFI de libvterm (`bindings/cdef/`) y el módulo del widget
+(`src/lib/terminal/`) viven en este repo; del toolkit solo consume la
+infraestructura común (server, window, widgets, theme, config).
+
 ## Uso
+
+Desde el working tree:
 
     ./run app.lua
 
+Instalado:
+
+    /opt/laneter/run app.lua
+
 ## Instalación
 
+    git clone https://github.com/Ansmoun/laneter.git
+    cd laneter
     sudo tools/install.sh -y
 
-Instala en `/opt/laneter`.
+Instala en `/opt/laneter` y publica el `.desktop` en
+`~/.local/share/applications/`.
 
 ## Dependencias
 
-- LaneTK (con `lib.terminal.pty` y `lib.terminal.vterm`).
-- `libvterm.so.0` (Void: `libvterm`).
+- LuaJIT.
+- LaneTK en `/opt/lanetk` o clonado en `~/proyectos/lanetk`.
+- Servidor X.
+- `libvterm.so.0` (Void: `libvterm`; Debian/Ubuntu: `libvterm0`).
 - `libutil.so.1` (glibc, provee `forkpty`).
 
-## Fases
+## Características
 
-- F1: PTY + libvterm + render mínimo (echo end-to-end).
-- F2: resize + alt screen + 256 colores (vim, htop, less).
-- F3: scrollback + selección + copy/paste + mouse.
-- F4: performance + OSC título + truecolor.
+- PTY completo vía `forkpty` con resize dinámico.
+- Parser VT sobre libvterm: alt screen, 256 colores y RGBs custom.
+- Scrollback, selección con auto-scroll, copy/paste y soporte de
+  mouse.
+- Keybindings configurables (`src/lib/keybindings.lua`) y
+  preferencias con paletas (`src/lib/preferences.lua`).
