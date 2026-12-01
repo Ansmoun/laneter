@@ -1,11 +1,15 @@
--- tabbed.lua: contenedor de la aplicacion. Menubar + tabs_bar +
--- stack de terminales.
+-- tabbed.lua: contenedor de la aplicacion. Tabs_bar (solo con 2+
+-- tabs) + stack de terminales.
 --
 -- Layout:
 --   Group (vertical)
---   ├── top_row (horizontal): menubar + spacer + tabs_bar
---   ├── divider
+--   ├── tabs_bar  (auto-oculta con 1 tab; aparece al crear la 2a)
+--   ├── divider   (solo cuando la tabs_bar es visible)
 --   └── view_stack (Stack de Terminales)
+--
+-- Sin menubar ni hamburguesa: el click derecho sobre el terminal
+-- abre un bloque a la derecha con todas las opciones (estilo
+-- terminology).
 --
 -- Atajos globales (antes de delegar al terminal activo):
 --   Ctrl+T          nueva pestaña
@@ -16,7 +20,6 @@
 local W           = require("lib.widgets")
 local Stack       = require("lib.widgets.stack")
 local log         = require("lib.log")
-local Menubar     = require("lib.menubar")
 local TabsBar     = require("lib.widgets.tabstrip")
 local Divider     = require("lib.divider")
 local Terminal    = require("lib.terminal.widget")
@@ -42,18 +45,13 @@ function M.new(srv, theme, opts)
     self.active_id = nil
     self._next_id = 1
 
-    self.menubar = Menubar.new(theme, self:_build_menus(),
-        function(anchor, items, on_close)
-            self:_open_menu(anchor, items, on_close)
-        end,
-        function() end,
-        { compact = true })
-
     self.tabs_bar = TabsBar.new(theme, {
         on_select = function(id) self:switch_to(id) end,
         on_close  = function(id) self:close_tab(id) end,
         on_new    = function() self:new_tab() end,
-    })
+    }, { auto_hide = true })
+
+    self.divider = Divider.new(theme)
 
     self.stack = Stack.new {}
 
@@ -63,25 +61,14 @@ function M.new(srv, theme, opts)
     self.stack:add(first.id, first.container)
     self.stack.active = first.id
 
-    local top_row = W.Group.new {
-        orientation = "horizontal",
-        spacing = 0,
-        padding = 0,
-        children = {
-            { widget = self.menubar,  weight = 0 },
-            { widget = W.Text.new { text = "", min_width = 8 }, weight = 0 },
-            { widget = self.tabs_bar, weight = 1 },
-        },
-    }
-
     self.widget = W.Group.new {
         orientation = "vertical",
         spacing = 0,
         padding = 0,
         children = {
-            { widget = top_row,            weight = 0 },
-            { widget = Divider.new(theme), weight = 0 },
-            { widget = self.stack,         weight = 1 },
+            { widget = self.tabs_bar,       weight = 0 },
+            { widget = self.divider,        weight = 0 },
+            { widget = self.stack,          weight = 1 },
         },
     }
 
@@ -104,7 +91,17 @@ function M.new(srv, theme, opts)
     end
 
     self:_sync_tabs_bar()
+    self:_update_chrome()
     return self
+end
+
+-- Chrome superior (tabs_bar + divider): visible solo con 2+ tabs.
+-- La tabs_bar (auto_hide) se regula sola en set_tabs; el divider
+-- la sigue.
+function Tabbed:_update_chrome()
+    if self.divider then
+        self.divider:set_visible(#self.tabs > 1)
+    end
 end
 
 -- ── Tabs ───────────────────────────────────────────────────
@@ -118,6 +115,11 @@ function Tabbed:_add_tab()
         shell = self.opts.shell,
         font  = self.opts.font,
         theme = self.theme,
+        -- Click derecho: bloque de opciones a la derecha (estilo
+        -- terminology).
+        on_context_menu = function(mx, my)
+            self:_on_term_context(term, mx, my)
+        end,
         -- El shell de esta tab termino: cerrar la tab. Si era la
         -- ultima, close_tab cierra la ventana (comportamiento
         -- estandar de terminal).
@@ -188,6 +190,7 @@ function Tabbed:new_tab()
     if self.window then entry.container:set_window(self.window) end
     self.stack:add(entry.id, entry.container)
     self:switch_to(entry.id)
+    self:_update_chrome()
     log.info("tabbed", "nueva pestaña: %s", entry.id)
 end
 
@@ -215,6 +218,7 @@ function Tabbed:close_tab(id)
         self:_sync_tabs_bar()
         if self.window then self.window:damage_all() end
     end
+    self:_update_chrome()
     log.info("tabbed", "cerrada: %s", id)
 end
 
@@ -241,84 +245,75 @@ function Tabbed:prev_tab()
     self:switch_to(self.tabs[prv].id)
 end
 
--- ── Menus ──────────────────────────────────────────────────
+-- ── Menu contextual (click derecho, estilo terminology) ─────────────
 
-function Tabbed:_build_menus()
+function Tabbed:_build_context_items()
     local s = self
+    local t = s:active_term()
     return {
-        { label = "Archivo", build = function() return {
-            { label = "Nueva pestaña",
-              on_click = function() s:new_tab() end },
-            { label = "Cerrar pestaña",
-              on_click = function() s:close_tab(s.active_id) end,
-              enabled = #s.tabs > 1 },
-            { sep = true },
-            { label = "Cerrar ventana",
-              on_click = function()
-                  if s.window then s.window:close("menu") end
-              end },
-        } end },
-        { label = "Editar", build = function() return {
-            { label = "Copiar",
-              on_click = function() s:do_copy() end },
-            { label = "Pegar",
-              on_click = function() s:do_paste() end },
-        } end },
-        { label = "Ver", build = function()
-            local t = s:active_term()
-            return {
-                { label = "Fuente más grande",
-                  on_click = function()
-                      local a = s:active_term()
-                      if a then a:adjust_font_size(1) end
-                  end },
-                { label = "Fuente más pequeña",
-                  on_click = function()
-                      local a = s:active_term()
-                      if a then a:adjust_font_size(-1) end
-                  end },
-                { label = "Tamaño por defecto",
-                  on_click = function()
-                      local a = s:active_term()
-                      if a then a:reset_font_size() end
-                  end },
-                { sep = true },
-                { label = (t and t:is_blink_enabled())
-                    and "Desactivar parpadeo" or "Activar parpadeo",
-                  on_click = function()
-                      local a = s:active_term()
-                      if a then a:set_blink_enabled(not a:is_blink_enabled()) end
-                  end },
-                { sep = true },
-                { label = "Preferencias...",
-                  on_click = function() s:open_preferences() end },
-            }
-        end },
-        { label = "Pestañas", build = function() return {
-            { label = "Siguiente",
-              on_click = function() s:next_tab() end,
-              enabled = #s.tabs > 1 },
-            { label = "Anterior",
-              on_click = function() s:prev_tab() end,
-              enabled = #s.tabs > 1 },
-        } end },
+        { label = "Nueva pestaña",
+          on_click = function() s:new_tab() end },
+        { label = "Cerrar pestaña",
+          on_click = function() s:close_tab(s.active_id) end,
+          enabled = #s.tabs > 1 },
+        { sep = true },
+        { label = "Copiar",
+          on_click = function() s:do_copy() end },
+        { label = "Pegar",
+          on_click = function() s:do_paste() end },
+        { sep = true },
+        { label = "Fuente más grande",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:adjust_font_size(1) end
+          end },
+        { label = "Fuente más pequeña",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:adjust_font_size(-1) end
+          end },
+        { label = "Tamaño por defecto",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:reset_font_size() end
+          end },
+        { label = (t and t:is_blink_enabled())
+            and "Desactivar parpadeo" or "Activar parpadeo",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:set_blink_enabled(not a:is_blink_enabled()) end
+          end },
+        { sep = true },
+        { label = "Pestaña siguiente",
+          on_click = function() s:next_tab() end,
+          enabled = #s.tabs > 1 },
+        { label = "Pestaña anterior",
+          on_click = function() s:prev_tab() end,
+          enabled = #s.tabs > 1 },
+        { sep = true },
+        { label = "Preferencias...",
+          on_click = function() s:open_preferences() end },
+        { sep = true },
+        { label = "Cerrar ventana",
+          on_click = function()
+              if s.window then s.window:close("menu") end
+          end },
     }
 end
 
-function Tabbed:_open_menu(anchor, items, on_close)
+-- Click derecho sobre el terminal. El bloque se ancla al borde
+-- derecho de la ventana: ContextMenu:show recorta x cuando se pasa,
+-- asi que basta con pedir x = ancho de la ventana. La altura del
+-- bloque se situa cerca del click (recortada a los limites).
+function Tabbed:_on_term_context(term, mx, my)
+    if not self.window then return end
+    local wx = (term.x0 or 0) + mx
+    local wy = (term.y0 or 0) + my
     local cm = ContextMenu.new(self.srv, self.window, self.theme)
-    local ar = nil
-    if anchor and anchor.x0 and anchor.x1 then
-        ar = {
-            x = anchor.x0,
-            y = anchor.y0,
-            w = anchor.x1 - anchor.x0,
-            h = anchor.y1 - anchor.y0,
-        }
-    end
-    cm:show(anchor.x0, anchor.y1 + 2, items, {
-        on_close = on_close,
-        anchor_rect = ar,
+    cm:show(self.window.width, wy, self:_build_context_items(), {
+        anchor_rect = {
+            x = wx - 4, y = wy - 4, w = 8, h = 8,
+        },
     })
 end
 

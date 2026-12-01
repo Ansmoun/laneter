@@ -733,6 +733,14 @@ function Terminal:on_mouse_press(mx, my, button)
             pty.write(self.pty.fd, text)
         end
         return true
+    elseif button == 3 then
+        -- Click derecho: menu de contexto de la app (estilo
+        -- terminology). Solo si la app no esta capturando el
+        -- mouse (esa rama ya retorno arriba).
+        if self.opts.on_context_menu then
+            self.opts.on_context_menu(mx, my)
+            return true
+        end
     end
     return false
 end
