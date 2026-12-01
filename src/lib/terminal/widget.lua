@@ -132,10 +132,6 @@ function M.new(opts)
     self.pty = h
     log.info("terminal", "PTY abierto: pid=%d fd=%d", h.pid, h.fd)
     log.info("terminal", "font: %s", self.font)
-    -- Callback del contenedor (tabbed): al morir el shell se cierra
-    -- SOLO esta tab, no la ventana entera. Antes window:close()
-    -- tiraba todas las pestañas aunque las demas estuvieran vivas:
-    -- la causa nº1 de "laneter se cerro solo".
 
     -- Colores. Orden de precedencia: opts explicitos > config >
     -- theme de LANE > defaults hardcoded. Si config.color_mode es
@@ -238,14 +234,7 @@ function Terminal:_on_pty_readable()
     while read_total < budget do
         local chunk = pty.read(self.pty.fd, 4096)
         if chunk == nil then
-            -- EOF del PTY: el shell termino. Cerrar la tab; si no
-            -- hay contenedor, cerrar la ventana (uso standalone).
-            log.info("terminal", "PTY EOF (shell exit)")
-            if self.opts.on_shell_exit then
-                self.opts.on_shell_exit()
-            elseif self.window then
-                self.window:close("shell exit")
-            end
+            if self.window then self.window:close("shell exit") end
             return
         end
         if chunk == "" then break end
@@ -1148,18 +1137,7 @@ function Terminal:destroy()
         self._cursor_timer:cancel()
         self._cursor_timer = nil
     end
-    if self._pty_resize_timer then
-        self._pty_resize_timer:cancel()
-        self._pty_resize_timer = nil
-    end
     if self.pty then
-        -- Dar de baja el fd en el server ANTES de cerrarlo. Sin
-        -- remove_fd, el fd cerrado quedaria en el poll: POLLNVAL en
-        -- cada vuelta del loop (spin al 100% de CPU) y riesgo de
-        -- callback fantasma si el numero de fd se reutiliza.
-        if self.server and self.server.remove_fd then
-            self.server:remove_fd(self.pty.fd)
-        end
         pty.kill(self.pty.pid)
         pty.close(self.pty.fd)
         self.pty = nil
