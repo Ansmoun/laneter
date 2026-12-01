@@ -7,9 +7,9 @@
 --   ├── divider   (solo cuando la tabs_bar es visible)
 --   └── view_stack (Stack de Terminales)
 --
--- Sin menubar ni hamburguesa: el click derecho sobre el terminal
--- abre un bloque a la derecha con todas las opciones (estilo
--- terminology).
+-- Sin menubar ni hamburguesa: el click izquierdo sin arrastre
+-- sobre el terminal abre un bloque a la derecha con todas las
+-- opciones (estilo terminology); con arrastre, seleccion de texto.
 --
 -- Atajos globales (antes de delegar al terminal activo):
 --   Ctrl+T          nueva pestaña
@@ -115,8 +115,8 @@ function Tabbed:_add_tab()
         shell = self.opts.shell,
         font  = self.opts.font,
         theme = self.theme,
-        -- Click derecho: bloque de opciones a la derecha (estilo
-        -- terminology).
+        -- Click izquierdo sin arrastre: bloque de opciones a la
+        -- derecha (estilo terminology). Con arrastre es seleccion.
         on_context_menu = function(mx, my)
             self:_on_term_context(term, mx, my)
         end,
@@ -301,10 +301,11 @@ function Tabbed:_build_context_items()
     }
 end
 
--- Click derecho sobre el terminal. El bloque se ancla al borde
--- derecho de la ventana: ContextMenu:show recorta x cuando se pasa,
--- asi que basta con pedir x = ancho de la ventana. La altura del
--- bloque se situa cerca del click (recortada a los limites).
+-- Click izquierdo sin arrastre sobre el terminal. El bloque se
+-- ancla al borde derecho de la ventana: ContextMenu:show recorta x
+-- cuando se pasa, asi que basta con pedir x = ancho de la ventana.
+-- La altura del bloque se situa cerca del click (recortada a los
+-- limites).
 function Tabbed:_on_term_context(term, mx, my)
     if not self.window then return end
     local wx = (term.x0 or 0) + mx

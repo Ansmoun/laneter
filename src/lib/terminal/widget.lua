@@ -733,14 +733,6 @@ function Terminal:on_mouse_press(mx, my, button)
             pty.write(self.pty.fd, text)
         end
         return true
-    elseif button == 3 then
-        -- Click derecho: menu de contexto de la app (estilo
-        -- terminology). Solo si la app no esta capturando el
-        -- mouse (esa rama ya retorno arriba).
-        if self.opts.on_context_menu then
-            self.opts.on_context_menu(mx, my)
-            return true
-        end
     end
     return false
 end
@@ -865,6 +857,14 @@ function Terminal:on_mouse_release(mx, my, button)
         if text and text ~= "" then
             clip.copy_to("primary", text)
         end
+        if self.window then self.window:damage_all() end
+        return true
+    end
+    -- Click izquierdo sin arrastre (seleccion vacia): bloque de
+    -- opciones estilo terminology, anclado a la derecha. El click
+    -- derecho queda para la app del terminal.
+    if self.opts.on_context_menu then
+        self.opts.on_context_menu(mx, my)
     end
     if self.window then self.window:damage_all() end
     return true
