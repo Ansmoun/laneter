@@ -7,9 +7,10 @@
 --   ├── divider   (solo cuando la tabs_bar es visible)
 --   └── view_stack (Stack de Terminales)
 --
--- Sin menubar ni hamburguesa: el click izquierdo sin arrastre
--- sobre el terminal abre un bloque a la derecha con todas las
--- opciones (estilo terminology); con arrastre, seleccion de texto.
+-- Sin menubar ni hamburguesa: el click derecho sobre el
+-- terminal abre un bloque a la derecha con todas las opciones
+-- (estilo terminology); el click izquierdo queda para la
+-- seleccion de texto.
 --
 -- Atajos globales (antes de delegar al terminal activo):
 --   Ctrl+T          nueva pestaña
@@ -115,8 +116,8 @@ function Tabbed:_add_tab()
         shell = self.opts.shell,
         font  = self.opts.font,
         theme = self.theme,
-        -- Click izquierdo sin arrastre: bloque de opciones a la
-        -- derecha (estilo terminology). Con arrastre es seleccion.
+        -- Click derecho: bloque de opciones a la derecha (estilo
+        -- terminology). El click izquierdo queda para seleccion.
         on_context_menu = function(mx, my)
             self:_on_term_context(term, mx, my)
         end,
@@ -301,20 +302,22 @@ function Tabbed:_build_context_items()
     }
 end
 
--- Click izquierdo sin arrastre sobre el terminal. El bloque se
--- ancla al borde derecho de la ventana: ContextMenu:show recorta x
--- cuando se pasa, asi que basta con pedir x = ancho de la ventana.
--- La altura del bloque se situa cerca del click (recortada a los
+-- Click derecho sobre el terminal. El bloque se ancla al borde
+-- derecho de la ventana: ContextMenu:show recorta x cuando se
+-- pasa, asi que basta con pedir x = ancho de la ventana. La
+-- altura del bloque se situa cerca del click (recortada a los
 -- limites).
 function Tabbed:_on_term_context(term, mx, my)
     if not self.window then return end
-    local wx = (term.x0 or 0) + mx
     local wy = (term.y0 or 0) + my
     local cm = ContextMenu.new(self.srv, self.window, self.theme)
+    -- hover_out_ms = 0: el bloque vive al borde derecho, lejos de
+    -- donde el usuario cliqueo, asi que el cierre por hover-out
+    -- (150ms con el cursor fuera) lo mata antes de que se vea.
+    -- Solo se cierra con click fuera, Esc o seleccion, como
+    -- hace lane-procs con su menu.
     cm:show(self.window.width, wy, self:_build_context_items(), {
-        anchor_rect = {
-            x = wx - 4, y = wy - 4, w = 8, h = 8,
-        },
+        hover_out_ms = 0,
     })
 end
 
