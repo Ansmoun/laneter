@@ -123,8 +123,13 @@ end
 ICONS.search = function(cr, cx, cy, s)
     local r = s * 0.2
     cairo.set_line_width(cr, 1.5)
+    -- new_path antes de cada arc: arc conecta con una linea recta
+    -- desde el punto actual del path, y el path queda sucio de los
+    -- trazos anteriores (borde del panel, icono previo).
+    cairo.new_path(cr)
     cairo.arc(cr, cx - s * 0.06, cy - s * 0.06, r, 0, 6.2832)
     cairo.stroke(cr)
+    cairo.new_path(cr)
     cairo.move_to(cr, cx + r * 0.65, cy + r * 0.65)
     cairo.line_to(cr, cx + s * 0.3, cy + s * 0.3)
     cairo.stroke(cr)
@@ -148,18 +153,21 @@ end
 ICONS.gear = function(cr, cx, cy, s)
     local r = s * 0.18
     cairo.set_line_width(cr, 1.5)
+    cairo.new_path(cr)
     cairo.arc(cr, cx, cy, r, 0, 6.2832)
     cairo.stroke(cr)
+    cairo.new_path(cr)
     cairo.arc(cr, cx, cy, r * 0.4, 0, 6.2832)
     cairo.stroke(cr)
+    cairo.new_path(cr)
     for i = 0, 7 do
         local a = i * 3.1416 / 4
         cairo.move_to(cr, cx + math.cos(a) * (r + 1.5),
             cy + math.sin(a) * (r + 1.5))
         cairo.line_to(cr, cx + math.cos(a) * (r + s * 0.12),
             cy + math.sin(a) * (r + s * 0.12))
-        cairo.stroke(cr)
     end
+    cairo.stroke(cr)
 end
 
 ICONS.x = function(cr, cx, cy, s)
@@ -191,6 +199,8 @@ function M.new(srv, parent_win, theme)
     self.buttons    = {}
     self.hover_idx  = nil
     self._pending   = nil
+    self._pending_toggle  = nil
+    self._pending_outside = nil
     self._saved_interceptor = nil
     return self
 end
@@ -272,7 +282,9 @@ function Panel:show(opts)
     })
 
     xcb.grab_pointer(self.win.conn, self.win.id)
-    self.win:set_input_focus()
+    -- Sin set_input_focus: el panel no es un dialogo modal, es una
+    -- caja de herramientas (Terminology no roba el foco del
+    -- terminal; seguis escribiendo mientras esta abierta).
     if self.srv then
         self.srv:block_input(100)
     end
@@ -431,14 +443,48 @@ function Panel:_draw(cr, w, h)
     end
 end
 
+-- El grab de puntero entrega TODOS los clicks a este window,
+-- incluidos los que caen fuera del rect (coordenadas fuera de
+-- 0..win_w) y los de click derecho. Asi se implementan el toggle
+-- con click derecho y el cierre por click fuera sin depender del
+-- interceptor del padre (que queda como backstop).
+local function inside_panel(self, mx, my)
+    return mx >= 0 and mx < self.win_w
+       and my >= 0 and my < self.win_h
+end
+
 function Panel:_on_press(mx, my, button)
     if not self.win then return end
+    if button == 3 then
+        if inside_panel(self, mx, my) then
+            self._pending_toggle = true
+        else
+            self._pending_outside = true
+        end
+        return
+    end
+    if not inside_panel(self, mx, my) then
+        self._pending_outside = true
+        return
+    end
     if button ~= 1 then return end
     self._pending = self:_hit(mx, my)
 end
 
 function Panel:_on_release(mx, my, button)
     if not self.win then return end
+    if self._pending_outside then
+        self._pending_outside = false
+        self:close("click_fuera")
+        return
+    end
+    if button == 3 then
+        if self._pending_toggle then
+            self._pending_toggle = false
+            self:close("toggle")
+        end
+        return
+    end
     if button ~= 1 then return end
     local pending = self._pending
     self._pending = nil
