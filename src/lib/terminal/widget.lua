@@ -426,6 +426,94 @@ function Terminal:_link_at(vrow, col)
     return links.in_line(text, col)
 end
 
+-- Hover (estilo Terminology): link o codigo de color bajo el
+-- cursor. El link tiene prioridad: un URL puede contener #rrggbb
+-- como fragment y no debe mostrarse como color.
+function Terminal:_hover_at(mx, my)
+    local cw, ch = self.renderer:cell_size()
+    if my < 0 or mx < 0 then return nil end
+    local vrow = math.floor(my / ch)
+    if vrow < 0 or vrow >= self.rows then return nil end
+    local col = math.floor(mx / cw)
+    if col < 0 or col >= self.cols then return nil end
+    local text = self:_row_text(self:visual_to_buffer(vrow))
+    if text == "" then return nil end
+    local link = links.in_line(text, col)
+    if link then
+        return { kind = "link", url = link.url,
+                 vrow = vrow, col = link.col, len = link.len }
+    end
+    local cc = links.color_in_line(text, col)
+    if cc then
+        return { kind = "color", hex = cc.hex, color = cc.color,
+                 vrow = vrow, col = cc.col, len = cc.len }
+    end
+    return nil
+end
+
+-- Recalcula el hover y pinta solo si cambio (cada MotionNotify
+-- reescanearia la fila; comparar la clave evita damage + redraw
+-- en cada pixel de movimiento).
+function Terminal:_update_hover(mx, my)
+    local hov = self:_hover_at(mx, my)
+    local key = hov
+        and string.format("%d:%d:%d:%s", hov.vrow, hov.col,
+            hov.len, hov.kind) or nil
+    if key == self._hover_key then return end
+    self._hover_key = key
+    self._hover = hov
+    if self.window then self.window:damage_all() end
+end
+
+function Terminal:_clear_hover()
+    if not self._hover_key then return end
+    self._hover_key = nil
+    self._hover = nil
+    if self.window then self.window:damage_all() end
+end
+
+-- Subrayado del rango en hover +, para codigos de color, un
+-- cuadro con el color real anclado bajo el codigo (o encima si no
+-- cabe debajo).
+function Terminal:_draw_hover(cr)
+    local hv = self._hover
+    if not hv then return end
+    if hv.vrow < 0 or hv.vrow >= self.rows then return end
+    local cw, ch = self.renderer:cell_size()
+    local ux = self.x0 + hv.col * cw
+    local uy = self.y0 + (hv.vrow + 1) * ch - 2
+    local uw = hv.len * cw
+    local fg = self.default_fg
+
+    if hv.kind == "color" then
+        local c = hv.color
+        cairo.set_rgb(cr, c[1], c[2], c[3])
+        cairo.rectangle(cr, ux, uy, uw, 2)
+        cairo.fill(cr)
+
+        local sw = cw * 6
+        local sh = ch * 2
+        local w, h = self:getWidth(), self:getHeight()
+        local x = ux + uw - sw
+        if x < self.x0 then x = self.x0 end
+        local y = self.y0 + (hv.vrow + 1) * ch + 2
+        if y + sh > self.y0 + h then
+            y = self.y0 + hv.vrow * ch - sh - 2
+        end
+        cairo.set_rgb(cr, c[1], c[2], c[3])
+        cairo.rectangle(cr, x, y, sw, sh)
+        cairo.fill(cr)
+        cairo.set_rgb(cr, fg[1], fg[2], fg[3])
+        cairo.set_line_width(cr, 1)
+        cairo.rectangle(cr, x + 0.5, y + 0.5, sw - 1, sh - 1)
+        cairo.stroke(cr)
+    else
+        cairo.set_rgb(cr, fg[1], fg[2], fg[3])
+        cairo.rectangle(cr, ux, uy, uw, 1)
+        cairo.fill(cr)
+    end
+end
+
 -- ─── Limpiar ───
 
 -- Reset del estado del terminal + scrollback. Equivale a `reset`
@@ -434,6 +522,7 @@ end
 function Terminal:reset_terminal()
     self.term:reset()
     self.sel:clear()
+    self:_clear_hover()
     self.search_close()
     self.scrollback_offset = 0
     self._layout_cache = nil
@@ -604,6 +693,7 @@ function Terminal:scrollback_up(n)
     if new > max then new = max end
     if new ~= self.scrollback_offset then
         self.scrollback_offset = new
+        self:_clear_hover()
         self:_sync_scrollbar()
         if self.window then self.window:damage_all() end
     end
@@ -615,6 +705,7 @@ function Terminal:scrollback_down(n)
     if new < 0 then new = 0 end
     if new ~= self.scrollback_offset then
         self.scrollback_offset = new
+        self:_clear_hover()
         self:_sync_scrollbar()
         if self.window then self.window:damage_all() end
     end
@@ -622,12 +713,14 @@ end
 
 function Terminal:scrollback_top()
     self.scrollback_offset = self:scrollback_max_offset()
+    self:_clear_hover()
     self:_sync_scrollbar()
     if self.window then self.window:damage_all() end
 end
 
 function Terminal:scrollback_bottom()
     self.scrollback_offset = 0
+    self:_clear_hover()
     self:_sync_scrollbar()
     if self.window then self.window:damage_all() end
 end
@@ -653,6 +746,7 @@ function Terminal:set_scrollbar(sb)
         new_off = math.floor(new_off + 0.5)
         if new_off ~= self.scrollback_offset then
             self.scrollback_offset = new_off
+            self:_clear_hover()
             self:damage()
             if self.window then self.window:damage_all() end
         end
@@ -832,6 +926,11 @@ function Terminal:draw(cr)
         cursor_vis,
         self.default_fg, self.default_bg,
         selected, layout)
+
+    -- Hover de links/colores (debajo del overlay de busqueda).
+    if self._hover then
+        self:_draw_hover(cr)
+    end
 
     -- Overlay de busqueda (resaltado + barra), siempre por encima
     -- del contenido renderizado.
@@ -1028,6 +1127,12 @@ end
 function Terminal:on_mouse_move(mx, my)
     local row, col = self:_cell_at(mx, my)
 
+    -- Hover de links/colores mientras no se este arrastrando una
+    -- seleccion (durante el drag el subrayado seria ruido).
+    if not self._dragging then
+        self:_update_hover(mx, my)
+    end
+
     if self._mouse_enabled then
         local shift_held = bit.band(self:_mouse_mods(), 4) ~= 0
         if not shift_held then
@@ -1145,6 +1250,24 @@ function Terminal:on_mouse_release(mx, my, button)
         if text and text ~= "" then
             clip.copy_to("primary", text)
         end
+        if self.window then self.window:damage_all() end
+        return true
+    end
+
+    -- Click directo (sin arrastre ni Ctrl) sobre un link: abrirlo,
+    -- como Terminology. Sobre un codigo de color: copiarlo al
+    -- CLIPBOARD (convencion de los color pickers).
+    local hv = self:_hover_at(mx, my)
+    if hv then
+        if hv.kind == "link" then
+            links.open(hv.url)
+            self:_clear_hover()
+        else
+            clip.copy_to("clipboard", hv.hex)
+            self:_clear_hover()
+        end
+        if self.window then self.window:damage_all() end
+        return true
     end
     if self.window then self.window:damage_all() end
     return true

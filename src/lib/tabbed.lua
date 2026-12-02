@@ -265,22 +265,36 @@ end
 
 function Tabbed:_build_context_items(link)
     local s = self
+    -- Estructura de panel con secciones: encabezados muted +
+    -- separador entre bloques, no una lista plana de acciones.
     return {
+        { header = "Pestañas" },
         { label = "Nueva pestaña",
           on_click = function() s:new_tab() end },
         { label = "Cerrar pestaña",
           on_click = function() s:close_tab(s.active_id) end,
           enabled = #s.tabs > 1 },
+        { label = "Pestaña siguiente",
+          on_click = function() s:next_tab() end,
+          enabled = #s.tabs > 1 },
+        { label = "Pestaña anterior",
+          on_click = function() s:prev_tab() end,
+          enabled = #s.tabs > 1 },
         { sep = true },
+        { header = "Portapapeles" },
         { label = "Copiar",
           on_click = function() s:do_copy() end },
         { label = "Pegar",
           on_click = function() s:do_paste() end },
+        { sep = true },
+        { header = "Enlaces" },
         { label = "Abrir enlace",
           on_click = function()
               if link then links.open(link.url) end
           end,
           enabled = link ~= nil },
+        { sep = true },
+        { header = "Terminal" },
         { label = "Buscar...",
           on_click = function()
               local a = s:active_term()
@@ -292,12 +306,13 @@ function Tabbed:_build_context_items(link)
               if a then a:reset_terminal() end
           end },
         { sep = true },
-        { label = "Fuente más grande",
+        { header = "Fuente" },
+        { label = "Más grande",
           on_click = function()
               local a = s:active_term()
               if a then a:adjust_font_size(1) end
           end },
-        { label = "Fuente más pequeña",
+        { label = "Más pequeña",
           on_click = function()
               local a = s:active_term()
               if a then a:adjust_font_size(-1) end
@@ -308,16 +323,9 @@ function Tabbed:_build_context_items(link)
               if a then a:reset_font_size() end
           end },
         { sep = true },
-        { label = "Pestaña siguiente",
-          on_click = function() s:next_tab() end,
-          enabled = #s.tabs > 1 },
-        { label = "Pestaña anterior",
-          on_click = function() s:prev_tab() end,
-          enabled = #s.tabs > 1 },
-        { sep = true },
+        { header = "Sistema" },
         { label = "Preferencias...",
           on_click = function() s:open_preferences() end },
-        { sep = true },
         { label = "Cerrar ventana",
           on_click = function()
               if s.window then s.window:close("menu") end
@@ -384,10 +392,10 @@ function Tabbed:_on_term_context(mx, my)
         cm:show(self.window.width, wy, self:_build_context_items(link), {
             hover_out_ms = 0,
             font   = family .. " 10",
-            item_h = 24,
-            pad_x  = 12,
-            pad_y  = 6,
-            min_w  = 170,
+            item_h = 28,
+            pad_x  = 16,
+            pad_y  = 10,
+            min_w  = 230,
             bg        = mix(bg, fg, 0.10),
             fg        = fg,
             muted     = mix(bg, fg, 0.45),

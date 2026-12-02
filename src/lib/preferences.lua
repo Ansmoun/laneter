@@ -35,14 +35,77 @@ local WIN_H = 500
 local PAD   = 16
 local LABEL_W = 160
 
--- Paleta de colores para los swatches. Mezcla de grises tipicos,
--- colores de terminal clasicos y un par de acentos modernos.
-local PALETTE = {
-    "#000000", "#141418", "#1d1f21", "#282a2e",
-    "#373b41", "#4d5156", "#707880", "#c5c8c6",
-    "#e0e0e0", "#ffffff", "#cc6666", "#de935f",
-    "#f0c674", "#b5bd68", "#8abeb7", "#81a2be",
-}
+-- Todo el color sale del theme de Lane: nada hardcodeado. La
+-- paleta de swatches y los estados de boton se derivan de bg/fg/
+-- accent del theme, asi la ventana acompana cualquier tema activo.
+
+local function mix(a, b, t)
+    return {
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    }
+end
+
+local function rgb255_to_hex(c)
+    return string.format("#%02x%02x%02x",
+        math.min(255, math.max(0, math.floor(c[1] + 0.5))),
+        math.min(255, math.max(0, math.floor(c[2] + 0.5))),
+        math.min(255, math.max(0, math.floor(c[3] + 0.5))))
+end
+
+local function float_to_hex(c)
+    return rgb255_to_hex({ c[1] * 255, c[2] * 255, c[3] * 255 })
+end
+
+-- Paleta de swatches derivada del theme: rampa bg->fg + variantes
+-- del accent. Sustituye la lista fija de hex heredada.
+local function build_palette(theme)
+    local bg  = theme.bg_card_rgb or theme.bg_rgb
+    local fg  = theme.fg_rgb
+    local acc = theme.accent_rgb or fg
+    local P = {}
+    for i = 0, 8 do
+        P[#P + 1] = float_to_hex(mix(bg, fg, i / 8))
+    end
+    P[#P + 1] = float_to_hex(acc)
+    P[#P + 1] = float_to_hex(mix(acc, fg, 0.30))
+    P[#P + 1] = float_to_hex(mix(acc, bg, 0.40))
+    P[#P + 1] = float_to_hex(mix(acc, bg, 0.70))
+    return P
+end
+
+-- Estados de boton derivados del theme. active=true para el
+-- boton "seleccionado" (usa el accent como fondo).
+local function btn_colors(theme, active)
+    local bg  = theme.bg_card_rgb or theme.bg_rgb
+    local fg  = theme.fg_rgb
+    local acc = theme.accent_rgb or fg
+    if active then
+        return {
+            normal  = acc,
+            hover   = mix(acc, fg, 0.20),
+            pressed = mix(acc, bg, 0.25),
+            border  = mix(acc, fg, 0.30),
+            text    = bg,
+        }
+    end
+    return {
+        normal  = mix(bg, fg, 0.10),
+        hover   = mix(bg, fg, 0.18),
+        pressed = mix(bg, fg, 0.05),
+        border  = mix(bg, fg, 0.32),
+        text    = fg,
+    }
+end
+
+local function btn_theme_colors(theme)
+    return btn_colors(theme, false)
+end
+
+local function btn_accent_colors(theme)
+    return btn_colors(theme, true)
+end
 
 -- ── Utilidades ─────────────────────────────────────────────
 
@@ -65,7 +128,7 @@ local function list_mono_fonts()
 end
 
 local function make_label(theme, text, bold)
-    local fg = theme.fg_rgb or { 0.9, 0.9, 0.9 }
+    local fg = theme.fg_rgb
     return W.Text.new {
         text = text,
         font = bold and "DejaVu Sans Bold 10" or "DejaVu Sans 10",
@@ -112,16 +175,12 @@ local function make_toggle(theme, initial)
         font = "DejaVu Sans 10",
         padding_x = 16, padding_y = 5,
         corner_radius = 4,
-        color_normal  = { 0.22, 0.22, 0.28 },
-        color_hover   = { 0.30, 0.30, 0.38 },
-        color_pressed = { 0.15, 0.15, 0.20 },
-        color_border  = { 0.42, 0.42, 0.52 },
-        color_text    = { 0.95, 0.95, 0.95 },
         on_click = function()
             value = not value
             btn:set_text(label_of(value))
         end,
     }
+    btn:set_colors(btn_theme_colors(theme))
     return btn, function() return value end
 end
 
@@ -200,12 +259,15 @@ function ColorPalette:draw(cr)
         local y = y0 + 4
         local r, g, b = G.hex_to_rgba(hex)
 
+        local muted = T.muted_rgb or T.fg_rgb
+        local fg = T.fg_rgb
         if not self.enabled then
-            -- Deshabilitado: colores apagados + borde gris tenue.
+            -- Deshabilitado: colores apagados + borde tenue (muted
+            -- del theme, antes era un gris fijo).
             cairo.set_rgba(cr, r, g, b, 0.18)
             cairo.rounded_rect(cr, x, y, self.swatch, self.swatch, 4)
             cairo.fill(cr)
-            cairo.set_rgba(cr, 0.5, 0.5, 0.5, 0.4)
+            cairo.set_rgba(cr, muted[1], muted[2], muted[3], 0.4)
             cairo.set_line_width(cr, 1)
             cairo.rounded_rect(cr, x + 0.5, y + 0.5,
                 self.swatch - 1, self.swatch - 1, 4)
@@ -215,9 +277,9 @@ function ColorPalette:draw(cr)
             cairo.rounded_rect(cr, x, y, self.swatch, self.swatch, 4)
             cairo.fill(cr)
 
-            -- Hover: borde claro.
+            -- Hover: borde claro (fg del theme con alpha).
             if i == self._hover_idx and hex ~= self.selected then
-                cairo.set_rgba(cr, 1, 1, 1, 0.6)
+                cairo.set_rgba(cr, fg[1], fg[2], fg[3], 0.6)
                 cairo.set_line_width(cr, 1)
                 cairo.rounded_rect(cr, x + 0.5, y + 0.5,
                     self.swatch - 1, self.swatch - 1, 4)
@@ -226,8 +288,8 @@ function ColorPalette:draw(cr)
         end
 
         if hex == self.selected then
-            local ar, ag, ab = G.hex_to_rgba(T.accent or "#8ec07c")
-            cairo.set_rgb(cr, ar, ag, ab)
+            local acc = T.accent_rgb or T.fg_rgb
+            cairo.set_rgb(cr, acc[1], acc[2], acc[3])
             cairo.set_line_width(cr, 2)
             cairo.rounded_rect(cr, x + 0.5, y + 0.5,
                 self.swatch - 1, self.swatch - 1, 4)
@@ -275,14 +337,12 @@ function FontPreview:draw(cr)
     local w, h = self:getWidth(), self:getHeight()
 
     -- Marco
-    cairo.set_rgb(cr,
-        (T.bg_focus_rgb or { 0.15, 0.15, 0.15 })[1],
-        (T.bg_focus_rgb or { 0.15, 0.15, 0.15 })[2],
-        (T.bg_focus_rgb or { 0.15, 0.15, 0.15 })[3])
+    cairo.set_rgb(cr, T.bg_focus_rgb[1], T.bg_focus_rgb[2],
+        T.bg_focus_rgb[3])
     cairo.rounded_rect(cr, x, y, w, h, 4)
     cairo.fill(cr)
 
-    local fg = T.fg_rgb or { 0.9, 0.9, 0.9 }
+    local fg = T.fg_rgb
     local font = string.format("%s %d", self.family, self.size)
     local sample1 = "abc ABC 123"
     local sample2 = "¡Hola, mundo! 0O1l  ->  fn()"
@@ -323,23 +383,21 @@ local function build_tab_fuente(T, prefs)
     local hover_idx = -1
     list.draw_row = function(cr, item, idx, y, row_h, width, hover, self_sv)
         if hover then
-            cairo.set_rgba(cr,
-                (T.bg_focus_rgb or { 0.2, 0.2, 0.2 })[1],
-                (T.bg_focus_rgb or { 0.2, 0.2, 0.2 })[2],
-                (T.bg_focus_rgb or { 0.2, 0.2, 0.2 })[3], 0.9)
+            cairo.set_rgba(cr, T.bg_focus_rgb[1],
+                T.bg_focus_rgb[2], T.bg_focus_rgb[3], 0.9)
             cairo.rectangle(cr, 0, y, width, row_h)
             cairo.fill(cr)
         end
         if idx == selected_idx then
-            local ar, ag, ab = G.hex_to_rgba(T.accent or "#8ec07c")
-            cairo.set_rgba(cr, ar, ag, ab, 0.30)
+            local acc = T.accent_rgb or T.fg_rgb
+            cairo.set_rgba(cr, acc[1], acc[2], acc[3], 0.30)
             cairo.rectangle(cr, 0, y, width, row_h)
             cairo.fill(cr)
         end
         -- Nombre en su propia fuente. Tamano fijo 12 para que
         -- todas las filas midan similar.
         local f = string.format("%s 12", item.name or "")
-        local fg = T.fg_rgb or { 0.9, 0.9, 0.9 }
+        local fg = T.fg_rgb
         pango.draw_text(cr, 10, y + 6, item.name or "", f,
             { r = fg[1], g = fg[2], b = fg[3] })
     end
@@ -394,9 +452,9 @@ local function build_tab_fuente(T, prefs)
                 text = "Preview:",
                 font = "DejaVu Sans 10",
                 align = "left", valign = "center",
-                r = (T.muted_rgb or { 0.55, 0.55, 0.55 })[1],
-                g = (T.muted_rgb or { 0.55, 0.55, 0.55 })[2],
-                b = (T.muted_rgb or { 0.55, 0.55, 0.55 })[3],
+                r = T.muted_rgb[1],
+                g = T.muted_rgb[2],
+                b = T.muted_rgb[3],
               }, weight = 0 },
             { widget = preview, weight = 0 },
             { widget = make_row(T, "Tamaño", size_input), weight = 0 },
@@ -492,42 +550,27 @@ local function build_tab_apariencia(T, prefs)
     local hint_lbl
     local refresh_hint
     local function refresh_mode_buttons()
-        local function set_colors(btn, active)
-            if active then
-                btn:set_colors({
-                    normal  = { 0.30, 0.55, 0.35 },
-                    hover   = { 0.38, 0.65, 0.42 },
-                    pressed = { 0.22, 0.42, 0.28 },
-                    border  = { 0.45, 0.65, 0.50 },
-                })
-            else
-                btn:set_colors({
-                    normal  = { 0.22, 0.22, 0.28 },
-                    hover   = { 0.30, 0.30, 0.38 },
-                    pressed = { 0.15, 0.15, 0.20 },
-                    border  = { 0.42, 0.42, 0.52 },
-                })
-            end
-        end
-        set_colors(btn_theme, mode == "theme")
-        set_colors(btn_custom, mode == "custom")
+        btn_theme:set_colors(btn_theme_colors(T))
+        btn_custom:set_colors(btn_colors(T, mode == "custom"))
     end
 
-    -- Paletas. Solo activas en modo custom.
+    -- Paleta derivada del theme (ver build_palette). Solo activas
+    -- en modo custom.
+    local PALETTE_T = build_palette(T)
     local pal_text = ColorPalette.new {
-        colors = PALETTE,
+        colors = PALETTE_T,
         selected = prefs.text_color,
         enabled = (mode == "custom"),
         theme = T,
     }
     local pal_bg = ColorPalette.new {
-        colors = PALETTE,
+        colors = PALETTE_T,
         selected = prefs.bg_color,
         enabled = (mode == "custom"),
         theme = T,
     }
     local pal_cur = ColorPalette.new {
-        colors = PALETTE,
+        colors = PALETTE_T,
         selected = prefs.cursor_color,
         enabled = (mode == "custom"),
         theme = T,
@@ -548,11 +591,6 @@ local function build_tab_apariencia(T, prefs)
         font = "DejaVu Sans 10",
         padding_x = 16, padding_y = 6,
         corner_radius = 4,
-        color_normal  = { 0.22, 0.22, 0.28 },
-        color_hover   = { 0.30, 0.30, 0.38 },
-        color_pressed = { 0.15, 0.15, 0.20 },
-        color_border  = { 0.42, 0.42, 0.52 },
-        color_text    = { 0.95, 0.95, 0.95 },
         on_click = function()
             mode = "theme"
             set_palettes_enabled(false)
@@ -565,11 +603,6 @@ local function build_tab_apariencia(T, prefs)
         font = "DejaVu Sans 10",
         padding_x = 16, padding_y = 6,
         corner_radius = 4,
-        color_normal  = { 0.22, 0.22, 0.28 },
-        color_hover   = { 0.30, 0.30, 0.38 },
-        color_pressed = { 0.15, 0.15, 0.20 },
-        color_border  = { 0.42, 0.42, 0.52 },
-        color_text    = { 0.95, 0.95, 0.95 },
         on_click = function()
             mode = "custom"
             set_palettes_enabled(true)
@@ -594,9 +627,9 @@ local function build_tab_apariencia(T, prefs)
         text = "",
         font = "DejaVu Sans 9",
         align = "left", valign = "center",
-        r = (T.muted_rgb or { 0.55, 0.55, 0.55 })[1],
-        g = (T.muted_rgb or { 0.55, 0.55, 0.55 })[2],
-        b = (T.muted_rgb or { 0.55, 0.55, 0.55 })[3],
+        r = T.muted_rgb[1],
+        g = T.muted_rgb[2],
+        b = T.muted_rgb[3],
     }
     refresh_hint = function()
         if mode == "theme" then
@@ -619,9 +652,9 @@ local function build_tab_apariencia(T, prefs)
                     text = label,
                     font = "DejaVu Sans 10",
                     align = "left", valign = "center",
-                    r = (T.fg_rgb or {0.9,0.9,0.9})[1],
-                    g = (T.fg_rgb or {0.9,0.9,0.9})[2],
-                    b = (T.fg_rgb or {0.9,0.9,0.9})[3],
+                    r = T.fg_rgb[1],
+                    g = T.fg_rgb[2],
+                    b = T.fg_rgb[3],
                     min_width = 130, max_width = 130,
                   }, weight = 0 },
                 { widget = pal, weight = 1 },
@@ -637,9 +670,9 @@ local function build_tab_apariencia(T, prefs)
                 text = "Modo de colores",
                 font = "DejaVu Sans Bold 10",
                 align = "left", valign = "center",
-                r = (T.fg_rgb or {0.9,0.9,0.9})[1],
-                g = (T.fg_rgb or {0.9,0.9,0.9})[2],
-                b = (T.fg_rgb or {0.9,0.9,0.9})[3],
+                r = T.fg_rgb[1],
+                g = T.fg_rgb[2],
+                b = T.fg_rgb[3],
               }, weight = 0 },
             { widget = mode_row, weight = 0 },
             { widget = hint_lbl, weight = 0 },
@@ -736,7 +769,7 @@ local function build_tab_atajos(T, prefs)
     end
 
     local function row_for(action)
-        local fg = T.fg_rgb or { 0.9, 0.9, 0.9 }
+        local fg = T.fg_rgb
         local btn = W.Button.new {
             text = bindings[action.id] or "",
             font = "DejaVu Sans Mono 10",
@@ -746,13 +779,9 @@ local function build_tab_atajos(T, prefs)
             -- espacio disponible y las filas quedan desalineadas
             -- segun el largo del combo.
             min_width = 200, max_width = 200,
-            color_normal  = { 0.20, 0.20, 0.26 },
-            color_hover   = { 0.28, 0.28, 0.36 },
-            color_pressed = { 0.14, 0.14, 0.20 },
-            color_border  = { 0.42, 0.42, 0.52 },
-            color_text    = { 0.95, 0.95, 0.95 },
             on_click = function() start_capture(action.id) end,
         }
+        btn:set_colors(btn_theme_colors(T))
         buttons[action.id] = btn
         return W.Group.new {
             orientation = "horizontal",
@@ -776,9 +805,9 @@ local function build_tab_atajos(T, prefs)
             text = text,
             font = "DejaVu Sans Bold 10",
             align = "left", valign = "center",
-            r = (T.muted_rgb or { 0.55, 0.55, 0.55 })[1],
-            g = (T.muted_rgb or { 0.55, 0.55, 0.55 })[2],
-            b = (T.muted_rgb or { 0.55, 0.55, 0.55 })[3],
+            r = T.muted_rgb[1],
+            g = T.muted_rgb[2],
+            b = T.muted_rgb[3],
         }
     end
 
@@ -864,9 +893,12 @@ function M.show(opts)
         scrollback_lines = tonumber(config.get("scrollback_lines")) or 2000,
         cursor_blink     = config.get("cursor_blink") and true or false,
         color_mode       = config.get("color_mode") or "theme",
-        text_color       = config.get("text_color") or "#e0e0e0",
-        bg_color         = config.get("bg_color") or "#141418",
-        cursor_color     = config.get("cursor_color") or "#e0e0e0",
+        text_color       = config.get("text_color")
+                           or (T.fg_rgb and float_to_hex(T.fg_rgb)),
+        bg_color         = config.get("bg_color")
+                           or (T.bg_rgb and float_to_hex(T.bg_rgb)),
+        cursor_color     = config.get("cursor_color")
+                           or (T.fg_rgb and float_to_hex(T.fg_rgb)),
     }
 
     local tab_fuente         = build_tab_fuente(T, prefs)
@@ -946,25 +978,17 @@ function M.show(opts)
         font = "DejaVu Sans 10",
         padding_x = 16, padding_y = 6,
         corner_radius = 4,
-        color_normal  = { 0.22, 0.22, 0.28 },
-        color_hover   = { 0.30, 0.30, 0.38 },
-        color_pressed = { 0.15, 0.15, 0.20 },
-        color_border  = { 0.42, 0.42, 0.52 },
-        color_text    = { 0.95, 0.95, 0.95 },
         on_click = function() close_dialog(false) end,
     }
+    btn_close:set_colors(btn_theme_colors(T))
     local btn_apply = W.Button.new {
         text = "Aplicar",
         font = "DejaVu Sans Bold 10",
         padding_x = 16, padding_y = 6,
         corner_radius = 4,
-        color_normal  = { 0.30, 0.55, 0.35 },
-        color_hover   = { 0.38, 0.65, 0.42 },
-        color_pressed = { 0.22, 0.42, 0.28 },
-        color_border  = { 0.45, 0.65, 0.50 },
-        color_text    = { 0.95, 0.95, 0.95 },
         on_click = function() close_dialog(true) end,
     }
+    btn_apply:set_colors(btn_accent_colors(T))
 
     local title_lbl = W.Text.new {
         text = "Preferencias del terminal",
@@ -1011,7 +1035,7 @@ function M.show(opts)
         title = "Preferencias",
         on_draw = function(cr, cw, ch)
             local bg  = T.bg_card_rgb or T.bg_rgb
-            local sep = T.separator_rgb or { 0.2, 0.2, 0.2 }
+            local sep = T.separator_rgb
             cairo.set_rgb(cr, bg[1], bg[2], bg[3])
             cairo.rectangle(cr, 0, 0, cw, ch)
             cairo.fill(cr)
