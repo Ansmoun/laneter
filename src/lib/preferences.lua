@@ -31,9 +31,9 @@ local M = {}
 
 local _current = nil
 
-local WIN_W = 660
-local WIN_H = 500
-local PAD   = 16
+local WIN_W = 700
+local WIN_H = 560
+local PAD   = 20
 local LABEL_W = 160
 
 -- Todo el color sale del theme de Lane: nada hardcodeado. La
@@ -108,6 +108,23 @@ local function btn_accent_colors(theme)
     return btn_colors(theme, true)
 end
 
+-- Tarjetas de seccion: redondeadas, con titulo muted y borde
+-- tenue. Todos los colores derivados del theme.
+local function make_card(T, title, content)
+    local base = T.bg_card_rgb or T.bg_rgb
+    return W.Card.new {
+        title = title,
+        content = content,
+        padding = 14,
+        spacing = 10,
+        corner_radius = 6,
+        bg = mix(base, T.fg_rgb, 0.05),
+        border = mix(base, T.fg_rgb, 0.18),
+        title_font = "DejaVu Sans Bold 9",
+        title_color = T.muted_rgb,
+    }
+end
+
 -- ── Utilidades ─────────────────────────────────────────────
 
 local function list_mono_fonts()
@@ -129,7 +146,9 @@ local function list_mono_fonts()
 end
 
 local function make_label(theme, text, bold)
-    local fg = theme.fg_rgb
+    -- Labels de campo en muted: la jerarquia visual queda en el
+    -- valor, no en la etiqueta.
+    local fg = theme.muted_rgb or theme.fg_rgb
     return W.Text.new {
         text = text,
         font = bold and "DejaVu Sans Bold 10" or "DejaVu Sans 10",
@@ -463,7 +482,7 @@ local function build_tab_fuente(T, prefs)
     }
 
     return {
-        widget = layout,
+        widget = make_card(T, "TIPOGRAFIA", layout),
         collect = function()
             prefs.font_family = fonts[selected_idx]
             local sz = tonumber(size_input:get_text()) or 11
@@ -493,10 +512,12 @@ local function build_tab_comportamiento(T, prefs)
 
     local layout = W.Group.new {
         orientation = "vertical",
-        spacing = 14,
+        spacing = 12,
         children = {
-            { widget = make_row(T, "Shell", shell_input), weight = 0 },
-            { widget = make_row(T, "Cursor parpadea", toggle_blink), weight = 0 },
+            { widget = make_card(T, "SHELL",
+                make_row(T, "Shell", shell_input)), weight = 0 },
+            { widget = make_card(T, "CURSOR",
+                make_row(T, "Parpadea", toggle_blink)), weight = 0 },
             { widget = W.Text.new { text = "", min_height = 1 }, weight = 1 },
         },
     }
@@ -522,9 +543,10 @@ local function build_tab_scrollback(T, prefs)
     })
     local layout = W.Group.new {
         orientation = "vertical",
-        spacing = 14,
+        spacing = 12,
         children = {
-            { widget = make_row(T, "Lineas maximas", sb_input), weight = 0 },
+            { widget = make_card(T, "MEMORIA",
+                make_row(T, "Líneas máximas", sb_input)), weight = 0 },
             { widget = W.Text.new { text = "", min_height = 1 }, weight = 1 },
         },
     }
@@ -663,24 +685,32 @@ local function build_tab_apariencia(T, prefs)
         }
     end
 
+    local mode_card = make_card(T, "MODO DE COLORES",
+        W.Group.new {
+            orientation = "vertical",
+            spacing = 10,
+            children = {
+                { widget = mode_row, weight = 0 },
+                { widget = hint_lbl, weight = 0 },
+            },
+        })
+    local palette_card = make_card(T, "PALETA",
+        W.Group.new {
+            orientation = "vertical",
+            spacing = 12,
+            children = {
+                { widget = palette_row("Texto",   pal_text), weight = 0 },
+                { widget = palette_row("Fondo",   pal_bg),   weight = 0 },
+                { widget = palette_row("Cursor",  pal_cur),  weight = 0 },
+            },
+        })
+
     local layout = W.Group.new {
         orientation = "vertical",
-        spacing = 14,
+        spacing = 12,
         children = {
-            { widget = W.Text.new {
-                text = "MODO DE COLORES",
-                font = "DejaVu Sans Bold 9",
-                align = "left", valign = "center",
-                r = T.muted_rgb[1],
-                g = T.muted_rgb[2],
-                b = T.muted_rgb[3],
-              }, weight = 0 },
-            { widget = mode_row, weight = 0 },
-            { widget = hint_lbl, weight = 0 },
-            { widget = W.Text.new { text = "", min_height = 6 }, weight = 0 },
-            { widget = palette_row("Color de texto",  pal_text), weight = 0 },
-            { widget = palette_row("Color de fondo",  pal_bg),   weight = 0 },
-            { widget = palette_row("Color del cursor", pal_cur), weight = 0 },
+            { widget = mode_card, weight = 0 },
+            { widget = palette_card, weight = 0 },
             { widget = W.Text.new { text = "", min_height = 1 }, weight = 1 },
         },
     }
@@ -801,17 +831,6 @@ local function build_tab_atajos(T, prefs)
         }
     end
 
-    local function section_header(text)
-        return W.Text.new {
-            text = text,
-            font = "DejaVu Sans Bold 10",
-            align = "left", valign = "center",
-            r = T.muted_rgb[1],
-            g = T.muted_rgb[2],
-            b = T.muted_rgb[3],
-        }
-    end
-
     local terminal_rows = {}
     for _, a in ipairs(kb.by_section("terminal")) do
         terminal_rows[#terminal_rows + 1] = { widget = row_for(a), weight = 0 }
@@ -823,21 +842,20 @@ local function build_tab_atajos(T, prefs)
 
     local layout = W.Group.new {
         orientation = "vertical",
-        spacing = 10,
+        spacing = 12,
         children = {
-            { widget = section_header("Terminal"), weight = 0 },
-            { widget = W.Group.new {
-                orientation = "vertical",
-                spacing = 4,
-                children = terminal_rows,
-              }, weight = 0 },
-            { widget = W.Text.new { text = "", min_height = 8 }, weight = 0 },
-            { widget = section_header("Pestañas"), weight = 0 },
-            { widget = W.Group.new {
-                orientation = "vertical",
-                spacing = 4,
-                children = tabs_rows,
-              }, weight = 0 },
+            { widget = make_card(T, "TERMINAL",
+                W.Group.new {
+                    orientation = "vertical",
+                    spacing = 4,
+                    children = terminal_rows,
+                }), weight = 0 },
+            { widget = make_card(T, "PESTAÑAS",
+                W.Group.new {
+                    orientation = "vertical",
+                    spacing = 4,
+                    children = tabs_rows,
+                }), weight = 0 },
             { widget = W.Text.new { text = "", min_height = 1 }, weight = 1 },
         },
     }
