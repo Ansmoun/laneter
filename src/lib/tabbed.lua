@@ -308,17 +308,29 @@ end
 -- altura del bloque se situa cerca del click (recortada a los
 -- limites).
 function Tabbed:_on_term_context(term, mx, my)
-    if not self.window then return end
-    local wy = (term.y0 or 0) + my
-    local cm = ContextMenu.new(self.srv, self.window, self.theme)
-    -- hover_out_ms = 0: el bloque vive al borde derecho, lejos de
-    -- donde el usuario cliqueo, asi que el cierre por hover-out
-    -- (150ms con el cursor fuera) lo mata antes de que se vea.
-    -- Solo se cierra con click fuera, Esc o seleccion, como
-    -- hace lane-procs con su menu.
-    cm:show(self.window.width, wy, self:_build_context_items(), {
-        hover_out_ms = 0,
-    })
+    if not self.window then
+        log.error("tabbed", "menu contextual: no hay window")
+        return
+    end
+    -- pcall propio: el pcall del server traga el error y desde el
+    -- .desktop (Terminal=false) el stderr nunca se ve. Con esto,
+    -- corriendo laneter desde una terminal el fallo del menu es
+    -- visible (log.error pasa el filtro default de LANETK_LOG).
+    local ok, err = pcall(function()
+        local wy = (term.y0 or 0) + my
+        local cm = ContextMenu.new(self.srv, self.window, self.theme)
+        -- hover_out_ms = 0: el bloque vive al borde derecho, lejos
+        -- de donde el usuario cliqueo, asi que el cierre por
+        -- hover-out (150ms con el cursor fuera) lo mata antes de
+        -- que se vea. Solo se cierra con click fuera, Esc o
+        -- seleccion, como hace lane-procs con su menu.
+        cm:show(self.window.width, wy, self:_build_context_items(), {
+            hover_out_ms = 0,
+        })
+    end)
+    if not ok then
+        log.error("tabbed", "menu contextual fallo: %s", tostring(err))
+    end
 end
 
 -- ── Preferencias ──────────────────────────────────────────

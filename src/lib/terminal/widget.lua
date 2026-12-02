@@ -737,6 +737,9 @@ function Terminal:on_mouse_press(mx, my, button)
         -- Click derecho: bloque de opciones de la app (estilo
         -- terminology). Solo si la app no esta capturando el
         -- mouse (esa rama ya retorno arriba).
+        if os.getenv("LANET_MOUSE_DEBUG") == "1" then
+            io.stderr:write("[mouse] click derecho -> menu contextual\n")
+        end
         if self.opts.on_context_menu then
             self.opts.on_context_menu(mx, my)
             return true
