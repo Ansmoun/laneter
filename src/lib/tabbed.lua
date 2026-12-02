@@ -119,7 +119,7 @@ function Tabbed:_add_tab()
         -- Click derecho: bloque de opciones a la derecha (estilo
         -- terminology). El click izquierdo queda para seleccion.
         on_context_menu = function(mx, my)
-            self:_on_term_context(term, mx, my)
+            self:_on_term_context(mx, my)
         end,
         -- El shell de esta tab termino: cerrar la tab. Si era la
         -- ultima, close_tab cierra la ventana (comportamiento
@@ -307,17 +307,22 @@ end
 -- pasa, asi que basta con pedir x = ancho de la ventana. La
 -- altura del bloque se situa cerca del click (recortada a los
 -- limites).
-function Tabbed:_on_term_context(term, mx, my)
+--
+-- El terminal clickeado es siempre el activo (solo la tab activa
+-- esta mapeada en el Stack), asi que la fuente de verdad es
+-- active_term() y no un upvalue del closure del terminal.
+function Tabbed:_on_term_context(mx, my)
     if not self.window then
         log.error("tabbed", "menu contextual: no hay window")
         return
     end
+    local term = self:active_term()
+    local wy = ((term and term.y0) or 0) + my
     -- pcall propio: el pcall del server traga el error y desde el
     -- .desktop (Terminal=false) el stderr nunca se ve. Con esto,
     -- corriendo laneter desde una terminal el fallo del menu es
     -- visible (log.error pasa el filtro default de LANETK_LOG).
     local ok, err = pcall(function()
-        local wy = (term.y0 or 0) + my
         local cm = ContextMenu.new(self.srv, self.window, self.theme)
         -- hover_out_ms = 0: el bloque vive al borde derecho, lejos
         -- de donde el usuario cliqueo, asi que el cierre por
