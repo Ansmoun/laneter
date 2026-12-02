@@ -241,6 +241,11 @@ function Panel:show(opts)
     local py = math.floor((self.parent_win.height - h) / 2)
     if py < 4 then py = 4 end
 
+    -- Antes de Window.new: el constructor lanza el primer draw
+    -- (window.lua: "Primer draw"), y _draw/_rects leen win_w/win_h.
+    self.win_w = w
+    self.win_h = h
+
     self.win = Window.new(self.srv, {
         parent_window = self.parent_win,
         kind          = "child",
@@ -265,8 +270,6 @@ function Panel:show(opts)
             self:_on_key(key)
         end,
     })
-    self.win_w = w
-    self.win_h = h
 
     xcb.grab_pointer(self.win.conn, self.win.id)
     self.win:set_input_focus()
