@@ -24,7 +24,7 @@ local log         = require("lib.log")
 local TabsBar     = require("lib.widgets.tabstrip")
 local Divider     = require("lib.divider")
 local Terminal    = require("lib.terminal.widget")
-local ContextMenu = require("lib.widgets.contextmenu")
+local Controls    = require("lib.controls")
 local links       = require("lib.terminal.links")
 local preferences = require("lib.preferences")
 local config      = require("lib.config")
@@ -261,97 +261,81 @@ function Tabbed:prev_tab()
     self:switch_to(self.tabs[prv].id)
 end
 
--- ── Menu contextual (click derecho, estilo terminology) ─────────────
+-- ── Controles (click derecho, estilo Terminology) ─────────────
 
-function Tabbed:_build_context_items(link)
+function Tabbed:_controls_buttons(link)
     local s = self
-    -- Estructura de panel con secciones: encabezados muted +
-    -- separador entre bloques, no una lista plana de acciones.
+    local term = self:active_term()
+    local has_sel = (term and term.sel and not term.sel:is_empty())
+        and true or false
+    -- Grilla 2 col de Terminology + acciones de ancho completo.
+    -- "Copiar" deshabilitado sin seleccion, como el panel original
+    -- (selection,on / selection,off).
     return {
-        { header = "Pestañas" },
-        { label = "Nueva pestaña",
+        { icon = "plus", label = "Nueva pestaña",
           on_click = function() s:new_tab() end },
-        { label = "Cerrar pestaña",
-          on_click = function() s:close_tab(s.active_id) end,
-          enabled = #s.tabs > 1 },
-        { label = "Pestaña siguiente",
-          on_click = function() s:next_tab() end,
-          enabled = #s.tabs > 1 },
-        { label = "Pestaña anterior",
-          on_click = function() s:prev_tab() end,
-          enabled = #s.tabs > 1 },
-        { sep = true },
-        { header = "Portapapeles" },
-        { label = "Copiar",
+        { icon = "copy", label = "Copiar",
+          enabled = has_sel,
           on_click = function() s:do_copy() end },
-        { label = "Pegar",
+        { icon = "paste", label = "Pegar",
           on_click = function() s:do_paste() end },
-        { sep = true },
-        { header = "Enlaces" },
-        { label = "Abrir enlace",
-          on_click = function()
-              if link then links.open(link.url) end
-          end,
-          enabled = link ~= nil },
-        { sep = true },
-        { header = "Terminal" },
-        { label = "Buscar...",
+        { icon = "search", label = "Buscar...",
           on_click = function()
               local a = s:active_term()
               if a then a:search_open() end
           end },
-        { label = "Limpiar terminal",
+        { icon = "link", label = "Abrir enlace",
+          enabled = link ~= nil,
+          on_click = function()
+              if link then links.open(link.url) end
+          end },
+        { icon = "trash", label = "Limpiar",
           on_click = function()
               local a = s:active_term()
               if a then a:reset_terminal() end
           end },
-        { sep = true },
-        { header = "Fuente" },
-        { label = "Más grande",
+        { icon = "chev_right", label = "Pestaña sig.",
+          enabled = #s.tabs > 1,
+          on_click = function() s:next_tab() end },
+        { icon = "chev_left", label = "Pestaña ant.",
+          enabled = #s.tabs > 1,
+          on_click = function() s:prev_tab() end },
+        { icon = "font", label = "Fuente +",
+          icon_arg = true,
           on_click = function()
               local a = s:active_term()
               if a then a:adjust_font_size(1) end
           end },
-        { label = "Más pequeña",
+        { icon = "font", label = "Fuente −",
           on_click = function()
               local a = s:active_term()
               if a then a:adjust_font_size(-1) end
           end },
-        { label = "Tamaño por defecto",
-          on_click = function()
-              local a = s:active_term()
-              if a then a:reset_font_size() end
-          end },
-        { sep = true },
-        { header = "Sistema" },
-        { label = "Preferencias...",
+        { icon = "gear", label = "Preferencias", wide = true,
           on_click = function() s:open_preferences() end },
-        { label = "Cerrar ventana",
+        { icon = "x", label = "Cerrar terminal", wide = true,
           on_click = function()
-              if s.window then s.window:close("menu") end
+              if s.window then s.window:close("controls") end
           end },
     }
 end
 
--- Click derecho sobre el terminal. El bloque se ancla al borde
--- derecho de la ventana: ContextMenu:show recorta x cuando se
--- pasa, asi que basta con pedir x = ancho de la ventana. La
--- altura del bloque se situa cerca del click (recortada a los
--- limites).
+-- Click derecho sobre el terminal: panel de controles acoplado al
+-- borde derecho de la ventana (como Terminology), no un menu bajo
+-- el cursor.
 --
 -- El terminal clickeado es siempre el activo (solo la tab activa
 -- esta mapeada en el Stack), asi que la fuente de verdad es
 -- active_term() y no un upvalue del closure del terminal.
 function Tabbed:_on_term_context(mx, my)
     if not self.window then
-        log.error("tabbed", "menu contextual: no hay window")
+        log.error("tabbed", "controles: no hay window")
         return
     end
     local term = self:active_term()
-    local wy = ((term and term.y0) or 0) + my
     -- pcall propio: el pcall del server traga el error y desde el
     -- .desktop (Terminal=false) el stderr nunca se ve. Con esto,
-    -- corriendo laneter desde una terminal el fallo del menu es
+    -- corriendo laneter desde una terminal el fallo del panel es
     -- visible (log.error pasa el filtro default de LANETK_LOG).
     local ok, err = pcall(function()
         -- URL bajo el cursor: habilita "Abrir enlace".
@@ -363,57 +347,14 @@ function Tabbed:_on_term_context(mx, my)
             link = term:_link_at(vrow, col)
         end
 
-        -- Estilo estilo-terminology: panel oscuro derivado del
-        -- fondo del terminal (levemente aclarado para flotar sobre
-        -- el texto), texto del terminal y hover del accent de Lane.
-        -- Antes heredaba bg_card del theme, que sobre un terminal
-        -- oscuro parecia un post-it pegado en la pantalla.
-        --
-        -- default_bg/default_fg vienen en 0-255 (rgb255 del
-        -- terminal); cairo/pango esperan 0-1. Sin normalizar, todo
-        -- clampa a 1.0 y el menu sale blanco con letras blancas.
-        local function norm255(c)
-            return { c[1] / 255, c[2] / 255, c[3] / 255 }
-        end
-        local bg = norm255((term and term.default_bg)
-            or { 20, 20, 24 })
-        local fg = norm255((term and term.default_fg)
-            or { 220, 220, 220 })
-        local function mix(a, b, t)
-            return {
-                math.floor(a[1] + (b[1] - a[1]) * t),
-                math.floor(a[2] + (b[2] - a[2]) * t),
-                math.floor(a[3] + (b[3] - a[3]) * t),
-            }
-        end
-        local family = "DejaVu Sans Mono"
-        if term and term.default_font then
-            family = term.default_font:match("^(.-)%s+%d+$")
-                or term.default_font
-        end
-
-        local cm = ContextMenu.new(self.srv, self.window, self.theme)
-        -- hover_out_ms = 0: el bloque vive al borde derecho, lejos
-        -- de donde el usuario cliqueo, asi que el cierre por
-        -- hover-out (150ms con el cursor fuera) lo mata antes de
-        -- que se vea. Solo se cierra con click fuera, Esc o
-        -- seleccion, como hace lane-procs con su menu.
-        cm:show(self.window.width, wy, self:_build_context_items(link), {
-            hover_out_ms = 0,
-            font   = family .. " 10",
-            item_h = 28,
-            pad_x  = 16,
-            pad_y  = 10,
-            min_w  = 230,
-            bg        = mix(bg, fg, 0.10),
-            fg        = fg,
-            muted     = mix(bg, fg, 0.45),
-            accent    = self.theme.accent_rgb,
-            separator = mix(bg, fg, 0.22),
-        })
+        local panel = Controls.new(self.srv, self.window, self.theme)
+        panel:show {
+            term    = term,
+            buttons = self:_controls_buttons(link),
+        }
     end)
     if not ok then
-        log.error("tabbed", "menu contextual fallo: %s", tostring(err))
+        log.error("tabbed", "controles fallo: %s", tostring(err))
     end
 end
 

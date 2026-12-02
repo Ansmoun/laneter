@@ -21,6 +21,7 @@ local xcb     = require("lib.xcb")
 local config  = require("lib.config")
 local kb      = require("lib.keybindings")
 
+local Divider    = require("lib.divider")
 local TabbedPanel = require("lib.widgets.tabbedpanel")
 local ScrollView  = require("lib.widgets.scrollview")
 local ScrollBar   = require("lib.widgets.scrollbar")
@@ -667,12 +668,12 @@ local function build_tab_apariencia(T, prefs)
         spacing = 14,
         children = {
             { widget = W.Text.new {
-                text = "Modo de colores",
-                font = "DejaVu Sans Bold 10",
+                text = "MODO DE COLORES",
+                font = "DejaVu Sans Bold 9",
                 align = "left", valign = "center",
-                r = T.fg_rgb[1],
-                g = T.fg_rgb[2],
-                b = T.fg_rgb[3],
+                r = T.muted_rgb[1],
+                g = T.muted_rgb[2],
+                b = T.muted_rgb[3],
               }, weight = 0 },
             { widget = mode_row, weight = 0 },
             { widget = hint_lbl, weight = 0 },
@@ -992,10 +993,17 @@ function M.show(opts)
 
     local title_lbl = W.Text.new {
         text = "Preferencias del terminal",
-        font = "DejaVu Sans Bold 11",
+        font = "DejaVu Sans Bold 12",
         align = "left", valign = "center",
         r = T.fg_rgb[1], g = T.fg_rgb[2], b = T.fg_rgb[3],
-        min_height = 20,
+        min_height = 22,
+    }
+
+    local subtitle_lbl = W.Text.new {
+        text = "Los cambios se aplican a todas las pestañas al pulsar Aplicar",
+        font = "DejaVu Sans 9",
+        align = "left", valign = "center",
+        r = T.muted_rgb[1], g = T.muted_rgb[2], b = T.muted_rgb[3],
     }
 
     local buttons = W.Group.new {
@@ -1013,9 +1021,12 @@ function M.show(opts)
         spacing = 10,
         padding = PAD,
         children = {
-            { widget = title_lbl, weight = 0 },
-            { widget = tabbed,    weight = 1 },
-            { widget = buttons,   weight = 0 },
+            { widget = title_lbl,    weight = 0 },
+            { widget = subtitle_lbl, weight = 0 },
+            { widget = Divider.new(T), weight = 0 },
+            { widget = tabbed,       weight = 1 },
+            { widget = Divider.new(T), weight = 0 },
+            { widget = buttons,      weight = 0 },
         },
     }
 
