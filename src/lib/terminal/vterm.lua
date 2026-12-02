@@ -323,6 +323,8 @@ function VTermHandle:set_scrollback_callbacks(handler)
     -- settermprop es opcional: la app lo usa para saber cuando el
     -- terminal debe entrar en mouse reporting.
     self.on_settermprop = handler.on_settermprop
+    -- Titulo OSC 0/2 (pestaña de la app que corre dentro).
+    self.on_title       = handler.on_title
 end
 
 -- ── Mouse reporting ────────────────────────────────────────
@@ -356,6 +358,63 @@ function VTermHandle:drain_output()
 end
 
 VTermHandle.PROP_MOUSE = 8
+
+-- Titulo OSC 0/2: ESC ] Ps ; Pt terminado en BEL o ESC \. Los
+-- shells lo emiten al cambiar de directorio o de comando; libvterm
+-- 0.3.3 no lo expone de forma util por FFI, asi que se parsea de
+-- los bytes (mismo enfoque que mouse SGR y bracketed paste). El
+-- titulo puede partirse entre feeds: se acumula en _osc_title_buf
+-- hasta el terminador.
+local function scan_osc_title(self, bytes)
+    local data = bytes
+    if self._osc_title_buf then
+        data = self._osc_title_buf .. bytes
+        self._osc_title_buf = nil
+    end
+    if not data:find("\27]", 1, true) then return end
+
+    local i = 1
+    while true do
+        local s, e = data:find("\27%]", i)
+        if not s then break end
+        local ps, pe = data:find("^%d*;", e + 1)
+        if not ps then
+            -- OSC fragmentado antes del Ps;
+            self._osc_title_buf = data:sub(s)
+            return
+        end
+        local code = tonumber(data:sub(e + 1, pe - 1)) or -1
+        local t1 = data:find("\7", pe + 1, true)
+        local t2 = data:find("\27\\", pe + 1, true)
+        local tpos, tlen
+        if t1 and (not t2 or t1 < t2) then
+            tpos, tlen = t1, 1
+        elseif t2 then
+            tpos, tlen = t2, 2
+        else
+            -- Titulo fragmentado: acumular desde el inicio del OSC.
+            self._osc_title_buf = data:sub(s)
+            return
+        end
+        if code == 0 or code == 2 then
+            local title = data:sub(pe + 1, tpos - 1):gsub("[%c]", "")
+            if self.on_title and #title > 0 then
+                -- La tabs bar no debe romperse con titulos kilometricos.
+                if #title > 60 then title = title:sub(1, 60) end
+                self.on_title(title)
+            end
+        end
+        i = tpos + tlen
+    end
+end
+
+-- Reset del estado del terminal ("Limpiar"). Equivale a reset
+-- hardware: limpia la grilla, los modos y dispara sb_clear, que
+-- vacia el scrollback del widget via on_clear.
+function VTermHandle:reset()
+    lib.vterm_state_reset(self.state, 1)
+    lib.vterm_screen_reset(self.screen, 1)
+end
 
 function VTermHandle:feed(bytes)
     if type(bytes) ~= "string" or #bytes == 0 then return end
@@ -392,6 +451,7 @@ function VTermHandle:feed(bytes)
        or bytes:find("\27[?1015h", 1, true) then
         self._sgr_mouse = true
     end
+    scan_osc_title(self, bytes)
     -- Debug: ver que pide htop al activar mouse.
     if os.getenv("LANET_FEED_LOG") == "1"
        and bytes:find("\27[?", 1, true) then

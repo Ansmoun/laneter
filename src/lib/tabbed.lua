@@ -25,6 +25,7 @@ local TabsBar     = require("lib.widgets.tabstrip")
 local Divider     = require("lib.divider")
 local Terminal    = require("lib.terminal.widget")
 local ContextMenu = require("lib.widgets.contextmenu")
+local links       = require("lib.terminal.links")
 local preferences = require("lib.preferences")
 local config      = require("lib.config")
 local kb          = require("lib.keybindings")
@@ -121,6 +122,10 @@ function Tabbed:_add_tab()
         on_context_menu = function(mx, my)
             self:_on_term_context(mx, my)
         end,
+        -- Titulo OSC 0/2 emitido por el shell: renombra la tab.
+        on_title = function(title)
+            self:_set_tab_title(id, title)
+        end,
         -- El shell de esta tab termino: cerrar la tab. Si era la
         -- ultima, close_tab cierra la ventana (comportamiento
         -- estandar de terminal).
@@ -154,6 +159,7 @@ function Tabbed:_add_tab()
 
     local entry = {
         id = id, name = "Terminal " .. num,
+        default_name = "Terminal " .. num,
         term = term, sb = sb, container = container,
     }
     self.tabs[#self.tabs + 1] = entry
@@ -172,6 +178,15 @@ end
 function Tabbed:active_term()
     local t = self.by_id[self.active_id]
     return t and t.term or nil
+end
+
+-- Titulo OSC 0/2 de la app que corre en la tab. Sin titulo (o
+-- vacio) vuelve al nombre por defecto.
+function Tabbed:_set_tab_title(id, title)
+    local t = self.by_id[id]
+    if not t then return end
+    t.name = (title and title ~= "") and title or t.default_name
+    self:_sync_tabs_bar()
 end
 
 function Tabbed:switch_to(id)
@@ -248,9 +263,8 @@ end
 
 -- ── Menu contextual (click derecho, estilo terminology) ─────────────
 
-function Tabbed:_build_context_items()
+function Tabbed:_build_context_items(link)
     local s = self
-    local t = s:active_term()
     return {
         { label = "Nueva pestaña",
           on_click = function() s:new_tab() end },
@@ -262,6 +276,21 @@ function Tabbed:_build_context_items()
           on_click = function() s:do_copy() end },
         { label = "Pegar",
           on_click = function() s:do_paste() end },
+        { label = "Abrir enlace",
+          on_click = function()
+              if link then links.open(link.url) end
+          end,
+          enabled = link ~= nil },
+        { label = "Buscar...",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:search_open() end
+          end },
+        { label = "Limpiar terminal",
+          on_click = function()
+              local a = s:active_term()
+              if a then a:reset_terminal() end
+          end },
         { sep = true },
         { label = "Fuente más grande",
           on_click = function()
@@ -277,12 +306,6 @@ function Tabbed:_build_context_items()
           on_click = function()
               local a = s:active_term()
               if a then a:reset_font_size() end
-          end },
-        { label = (t and t:is_blink_enabled())
-            and "Desactivar parpadeo" or "Activar parpadeo",
-          on_click = function()
-              local a = s:active_term()
-              if a then a:set_blink_enabled(not a:is_blink_enabled()) end
           end },
         { sep = true },
         { label = "Pestaña siguiente",
@@ -323,14 +346,53 @@ function Tabbed:_on_term_context(mx, my)
     -- corriendo laneter desde una terminal el fallo del menu es
     -- visible (log.error pasa el filtro default de LANETK_LOG).
     local ok, err = pcall(function()
+        -- URL bajo el cursor: habilita "Abrir enlace".
+        local link = nil
+        if term and term._link_at then
+            local cw, ch = term.renderer:cell_size()
+            local vrow = math.floor(my / ch)
+            local col = math.floor(mx / cw)
+            link = term:_link_at(vrow, col)
+        end
+
+        -- Estilo estilo-terminology: panel oscuro derivado del
+        -- fondo del terminal (levemente aclarado para flotar sobre
+        -- el texto), texto del terminal y hover del accent de Lane.
+        -- Antes heredaba bg_card del theme, que sobre un terminal
+        -- oscuro parecia un post-it pegado en la pantalla.
+        local bg = (term and term.default_bg) or { 20, 20, 24 }
+        local fg = (term and term.default_fg) or { 220, 220, 220 }
+        local function mix(a, b, t)
+            return {
+                math.floor(a[1] + (b[1] - a[1]) * t),
+                math.floor(a[2] + (b[2] - a[2]) * t),
+                math.floor(a[3] + (b[3] - a[3]) * t),
+            }
+        end
+        local family = "DejaVu Sans Mono"
+        if term and term.default_font then
+            family = term.default_font:match("^(.-)%s+%d+$")
+                or term.default_font
+        end
+
         local cm = ContextMenu.new(self.srv, self.window, self.theme)
         -- hover_out_ms = 0: el bloque vive al borde derecho, lejos
         -- de donde el usuario cliqueo, asi que el cierre por
         -- hover-out (150ms con el cursor fuera) lo mata antes de
         -- que se vea. Solo se cierra con click fuera, Esc o
         -- seleccion, como hace lane-procs con su menu.
-        cm:show(self.window.width, wy, self:_build_context_items(), {
+        cm:show(self.window.width, wy, self:_build_context_items(link), {
             hover_out_ms = 0,
+            font   = family .. " 10",
+            item_h = 24,
+            pad_x  = 12,
+            pad_y  = 6,
+            min_w  = 170,
+            bg        = mix(bg, fg, 0.10),
+            fg        = fg,
+            muted     = mix(bg, fg, 0.45),
+            accent    = self.theme.accent_rgb,
+            separator = mix(bg, fg, 0.22),
         })
     end)
     if not ok then

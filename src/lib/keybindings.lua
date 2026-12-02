@@ -39,6 +39,10 @@ M.ACTIONS = {
       label = "Fuente más chica",        default = "ctrl+minus" },
     { id = "font_reset",      section = "terminal",
       label = "Fuente por defecto",      default = "ctrl+0" },
+    { id = "search",          section = "terminal",
+      label = "Buscar en scrollback",    default = "ctrl+shift+f" },
+    { id = "clear",           section = "terminal",
+      label = "Limpiar terminal",        default = "ctrl+shift+k" },
 
     -- Pestañas
     { id = "new_tab",         section = "tabs",
