@@ -13,7 +13,9 @@
 
 local Area   = require("lib.area")
 local cairo  = require("lib.cairo")
+local pango  = require("lib.pango")
 local log    = require("lib.log")
+local links  = require("lib.terminal.links")
 local pty    = require("lib.terminal.pty")
 local vterm  = require("lib.terminal.vterm")
 local render = require("lib.terminal.render")
@@ -38,6 +40,55 @@ local MIN_SIZE = 6
 local MAX_SIZE = 32
 local CURSOR_BLINK_MS = 500
 local SCROLLBACK_LINES = 2000
+
+-- Cuenta codepoints UTF-8 de un string. Las columnas del
+-- terminal son celdas, no bytes; sin esto el resaltado de
+-- busqueda y los URLs quedan desalineados con texto acentuado.
+local function utf8_count(s)
+    local n = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 0x80 or b >= 0xC0 then n = n + 1 end
+    end
+    return n
+end
+
+local function utf8_encode(cp)
+    if cp < 0x80 then
+        return string.char(cp)
+    elseif cp < 0x800 then
+        return string.char(0xC0 + math.floor(cp / 64),
+            0x80 + cp % 64)
+    elseif cp < 0x10000 then
+        return string.char(0xE0 + math.floor(cp / 4096),
+            0x80 + math.floor(cp / 64) % 64, 0x80 + cp % 64)
+    end
+    return string.char(0xF0 + math.floor(cp / 262144),
+        0x80 + math.floor(cp / 4096) % 64,
+        0x80 + math.floor(cp / 64) % 64, 0x80 + cp % 64)
+end
+
+-- Quita el ULTIMO codepoint UTF-8 (Backspace en la barra de
+-- busqueda). Retrocede mientras haya bytes de continuacion.
+local function utf8_pop(s)
+    if #s == 0 then return s end
+    local i = #s
+    while i > 1 do
+        local b = s:byte(i)
+        if b < 0x80 or b >= 0xC0 then break end
+        i = i - 1
+    end
+    return s:sub(1, i - 1)
+end
+
+-- Mezcla lineal entre dos colores {r,g,b}. t=0 -> a, t=1 -> b.
+local function mix_rgb(a, b, t)
+    return {
+        math.floor(a[1] + (b[1] - a[1]) * t),
+        math.floor(a[2] + (b[2] - a[2]) * t),
+        math.floor(a[3] + (b[3] - a[3]) * t),
+    }
+end
 
 local function fill_bg(cr, x, y, w, h, bg)
     cairo.set_rgb(cr, bg[1] / 255, bg[2] / 255, bg[3] / 255)
@@ -106,6 +157,10 @@ function M.new(opts)
     self._mods_cache = 0
     self._mods_cache_t = 0
 
+    -- Titulo OSC 0/2 (lo parsea vterm.lua): el consumidor (tabbed)
+    -- renombra la pestaña.
+    self._on_title = opts.on_title
+
     -- Registrar callbacks de scrollback + mouse.
     self.term:set_scrollback_callbacks {
         on_pushline = function(text, cols)
@@ -115,6 +170,9 @@ function M.new(opts)
             self.scrollback = {}
             self.scrollback_head = 1
             self.scrollback_count = 0
+        end,
+        on_title = function(title)
+            if self._on_title then self._on_title(title) end
         end,
         on_settermprop = function(prop, value)
             if prop == self.term.PROP_MOUSE then
@@ -181,6 +239,206 @@ function M.new(opts)
     self.min_w, self.max_w = 100, 10000
     self.min_h, self.max_h = 50, 10000
     return self
+end
+
+-- ─── Busqueda en scrollback ───
+--
+-- La barra es un overlay dibujado en draw(); mientras esta
+-- abierta, on_key alimenta la busqueda en vez del shell. Las
+-- coincidencias se guardan en coordenadas de BUFFER (brow, col)
+-- para que sobrevivan a cambios de viewport.
+
+function Terminal:search_open()
+    local prev = self.search and self.search.query or ""
+    self.search = { query = prev, matches = {}, cur = 0 }
+    self:_search_rescan()
+    if self.window then self.window:damage_all() end
+end
+
+function Terminal:search_close()
+    if not self.search then return end
+    self.search = nil
+    if self.window then self.window:damage_all() end
+end
+
+function Terminal:_search_rescan()
+    local s = self.search
+    if not s then return end
+    s.matches = {}
+    s.cur = 0
+    if s.query == "" then return end
+    local q = s.query:lower()
+    local total = self.scrollback_count
+    for brow = 0, total + self.rows - 1 do
+        local text
+        if brow < total then
+            text = self:scrollback_line(total - brow)
+        else
+            text = self:_screen_row_text(brow - total)
+        end
+        if text and text ~= "" then
+            local tl = text:lower()
+            local init = 1
+            while true do
+                local bs, be = tl:find(q, init, true)
+                if not bs then break end
+                s.matches[#s.matches + 1] = {
+                    brow = brow,
+                    col = utf8_count(text:sub(1, bs - 1)),
+                    len = utf8_count(tl:sub(bs, be)),
+                }
+                init = be + 1
+            end
+        end
+    end
+    -- Primera coincidencia: la mas CERCANA al viewport actual, no
+    -- la primera del buffer (saltar al scrollback mas viejo al
+    -- escribir la primera letra es un teletransporte inutil).
+    if #s.matches > 0 then
+        local top = total - self.scrollback_offset
+        local center = top + math.floor(self.rows / 2)
+        local best, best_d
+        for i, mt in ipairs(s.matches) do
+            local d = math.abs(mt.brow - center)
+            if not best_d or d < best_d then
+                best, best_d = i, d
+            end
+        end
+        s.cur = best
+        self:_search_goto(s.matches[best])
+    end
+end
+
+-- brow < total: filas del scrollback (texto plano, barato).
+-- brow >= total: filas vivas del vterm (celda por celda).
+function Terminal:_row_text(brow)
+    local total = self.scrollback_count
+    if brow < total then
+        return self:scrollback_line(total - brow) or ""
+    end
+    return self:_screen_row_text(brow - total)
+end
+
+function Terminal:_screen_row_text(vrow)
+    if vrow < 0 or vrow >= self.rows then return "" end
+    local parts = {}
+    for c = 0, self.cols - 1 do
+        local cell = self.term:cell(vrow, c)
+        if cell and cell.utf8 and cell.utf8 ~= "" then
+            parts[#parts + 1] = cell.utf8
+        else
+            parts[#parts + 1] = " "
+        end
+    end
+    return table.concat(parts)
+end
+
+function Terminal:search_next()
+    local s = self.search
+    if not s or #s.matches == 0 then return end
+    s.cur = (s.cur % #s.matches) + 1
+    self:_search_goto(s.matches[s.cur])
+    if self.window then self.window:damage_all() end
+end
+
+function Terminal:search_prev()
+    local s = self.search
+    if not s or #s.matches == 0 then return end
+    s.cur = s.cur - 1
+    if s.cur < 1 then s.cur = #s.matches end
+    self:_search_goto(s.matches[s.cur])
+    if self.window then self.window:damage_all() end
+end
+
+-- Centra la coincidencia en el viewport. Para filas del
+-- scrollback: offset = vrow_deseado + idx (ver visual_to_buffer).
+-- Para filas vivas: offset 0.
+function Terminal:_search_goto(mt)
+    local total = self.scrollback_count
+    local target = 0
+    if mt.brow < total then
+        target = math.floor(self.rows / 2) + (total - mt.brow)
+    end
+    if target < 0 then target = 0 end
+    if target > total then target = total end
+    self.scrollback_offset = target
+    self:_sync_scrollbar()
+end
+
+-- Overlay: rectangulos sobre las coincidencias visibles + barra
+-- al pie con query, contador y la coincidencia actual mas solida.
+function Terminal:_draw_search_overlay(cr)
+    local s = self.search
+    if not s then return end
+    local cw, ch = self.renderer:cell_size()
+    local total = self.scrollback_count
+    local acc = (self._theme and self._theme.accent_rgb)
+        or { 100, 150, 255 }
+
+    if #s.matches > 0 then
+        for i, mt in ipairs(s.matches) do
+            local vrow = mt.brow - (total - self.scrollback_offset)
+            if vrow >= 0 and vrow < self.rows then
+                cairo.set_rgba(cr, acc[1], acc[2], acc[3],
+                    (i == s.cur) and 0.45 or 0.22)
+                cairo.rectangle(cr,
+                    self.x0 + mt.col * cw, self.y0 + vrow * ch,
+                    mt.len * cw, ch)
+                cairo.fill(cr)
+            end
+        end
+    end
+
+    -- Barra al pie: fondo del terminal aclarado para flotar sobre
+    -- el texto; borde superior de 1px.
+    local w, h = self:getWidth(), self:getHeight()
+    local bar_h = ch + 10
+    local by = self.y0 + h - bar_h
+    local bg = self.default_bg or { 20, 20, 24 }
+    local fg = self.default_fg or { 220, 220, 220 }
+    local panel = mix_rgb(bg, fg, 0.12)
+    cairo.set_rgb(cr, panel[1], panel[2], panel[3])
+    cairo.rectangle(cr, self.x0, by, w, bar_h)
+    cairo.fill(cr)
+    local edge = mix_rgb(bg, fg, 0.30)
+    cairo.set_rgb(cr, edge[1], edge[2], edge[3])
+    cairo.rectangle(cr, self.x0, by + 0.5, w, 1)
+    cairo.fill(cr)
+
+    local label = "Buscar: " .. s.query
+    if #s.matches > 0 then
+        label = label .. string.format("  [%d/%d]", s.cur, #s.matches)
+    elseif s.query ~= "" then
+        label = label .. "  [sin resultados]"
+    end
+    pango.draw_text(cr, self.x0 + 8, by + 5, label, self.font,
+        { r = fg[1], g = fg[2], b = fg[3] })
+end
+
+-- ─── Enlaces ───
+
+-- URL bajo la posicion visual (vrow, col). En modo scrollback la
+-- fila viene del texto guardado; en vivo, de las celdas del vterm.
+function Terminal:_link_at(vrow, col)
+    if vrow < 0 or vrow >= self.rows then return nil end
+    local text = self:_row_text(self:visual_to_buffer(vrow))
+    if text == "" then return nil end
+    return links.in_line(text, col)
+end
+
+-- ─── Limpiar ───
+
+-- Reset del estado del terminal + scrollback. Equivale a `reset`
+-- y `clear` de golpe; on_clear (via sb_clear del state reset)
+-- vacia el scrollback.
+function Terminal:reset_terminal()
+    self.term:reset()
+    self.sel:clear()
+    self.search_close()
+    self.scrollback_offset = 0
+    self._layout_cache = nil
+    self:_sync_scrollbar()
+    if self.window then self.window:damage_all() end
 end
 
 function Terminal:set_window(win)
@@ -574,6 +832,12 @@ function Terminal:draw(cr)
         cursor_vis,
         self.default_fg, self.default_bg,
         selected, layout)
+
+    -- Overlay de busqueda (resaltado + barra), siempre por encima
+    -- del contenido renderizado.
+    if self.search then
+        self:_draw_search_overlay(cr)
+    end
 end
 
 -- ── Mouse ──────────────────────────────────────────────────
@@ -714,6 +978,19 @@ function Terminal:on_mouse_press(mx, my, button)
     end
 
     if button == 1 then
+        -- Ctrl+click sobre un URL: abrirlo (convencion comun de
+        -- terminales). Antes del inicio de seleccion para no
+        -- arrastrar un rango a la vez que se abre.
+        if bit.band(self:_mouse_mods(), 16) ~= 0 then
+            local cw, ch = self.renderer:cell_size()
+            local vrow = math.floor(my / ch)
+            local col = math.floor(mx / cw)
+            local link = self:_link_at(vrow, col)
+            if link then
+                links.open(link.url)
+                return true
+            end
+        end
         -- Grab de puntero: X redirige los MotionNotify a nuestra
         -- ventana aunque el mouse salga del rect del widget. Sin
         -- esto, arrastrar hacia arriba del widget corta los
@@ -733,6 +1010,17 @@ function Terminal:on_mouse_press(mx, my, button)
             pty.write(self.pty.fd, text)
         end
         return true
+    elseif button == 3 then
+        -- Click derecho: bloque de opciones de la app (estilo
+        -- terminology). Solo si la app no esta capturando el
+        -- mouse (esa rama ya retorno arriba).
+        if os.getenv("LANET_MOUSE_DEBUG") == "1" then
+            io.stderr:write("[mouse] click derecho -> menu contextual\n")
+        end
+        if self.opts.on_context_menu then
+            self.opts.on_context_menu(mx, my)
+            return true
+        end
     end
     return false
 end
@@ -882,6 +1170,72 @@ function Terminal:on_key(key)
 
     local n = key.name
     local m = key.mods or {}
+
+    -- Busqueda en scrollback: mientras la barra esta abierta el
+    -- teclado es de la barra, no del shell.
+    if self.search then
+        if n == "Escape" then
+            self:search_close()
+            return true
+        end
+        if n == "Return" or n == "KP_Enter" then
+            if m.shift then
+                self:search_prev()
+            else
+                self:search_next()
+            end
+            return true
+        end
+        if n == "BackSpace" then
+            local q = self.search.query
+            if #q > 0 then
+                self.search.query = utf8_pop(q)
+                self:_search_rescan()
+                if self.window then self.window:damage_all() end
+            end
+            return true
+        end
+        local bs = kb.effective()
+        -- Ctrl+Shift+F con la barra abierta: cerrarla (toggle).
+        if kb.match(key, bs.search) then
+            self:search_close()
+            return true
+        end
+        if kb.match(key, bs.paste) then
+            local text = clip.paste_from("clipboard")
+            if text and text ~= "" then
+                -- Los saltos de linea no tienen sentido en un query.
+                self.search.query = self.search.query
+                    .. text:gsub("[\r\n]+", " ")
+                self:_search_rescan()
+                if self.window then self.window:damage_all() end
+            end
+            return true
+        end
+        -- Caracteres imprimibles: agregar al query. Los combos con
+        -- ctrl/alt no son texto y no se filtran al shell mientras
+        -- la barra esta abierta.
+        local tr = keys.translate(key)
+        if tr and tr.type == "unichar"
+           and not m.ctrl and not m.alt then
+            self.search.query = self.search.query
+                .. utf8_encode(tr.cp)
+            self:_search_rescan()
+            if self.window then self.window:damage_all() end
+        end
+        return true
+    end
+
+    -- Abrir la barra de busqueda / limpiar el terminal.
+    local b0 = kb.effective()
+    if kb.match(key, b0.search) then
+        self:search_open()
+        return true
+    end
+    if kb.match(key, b0.clear) then
+        self:reset_terminal()
+        return true
+    end
 
     -- ── Atajos configurables ──
     -- El binding efectivo viene de config.keybindings pisado por
