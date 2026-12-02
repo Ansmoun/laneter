@@ -368,8 +368,17 @@ function Tabbed:_on_term_context(mx, my)
         -- el texto), texto del terminal y hover del accent de Lane.
         -- Antes heredaba bg_card del theme, que sobre un terminal
         -- oscuro parecia un post-it pegado en la pantalla.
-        local bg = (term and term.default_bg) or { 20, 20, 24 }
-        local fg = (term and term.default_fg) or { 220, 220, 220 }
+        --
+        -- default_bg/default_fg vienen en 0-255 (rgb255 del
+        -- terminal); cairo/pango esperan 0-1. Sin normalizar, todo
+        -- clampa a 1.0 y el menu sale blanco con letras blancas.
+        local function norm255(c)
+            return { c[1] / 255, c[2] / 255, c[3] / 255 }
+        end
+        local bg = norm255((term and term.default_bg)
+            or { 20, 20, 24 })
+        local fg = norm255((term and term.default_fg)
+            or { 220, 220, 220 })
         local function mix(a, b, t)
             return {
                 math.floor(a[1] + (b[1] - a[1]) * t),
